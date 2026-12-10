@@ -1,6 +1,8 @@
-[CmdletBinding(DefaultParameterSetName='Build')]
+﻿[CmdletBinding(DefaultParameterSetName='Build')]
 param(
     [Parameter(ParameterSetName='Build')][switch]$BuildOnly,
+    [Parameter(ParameterSetName='Build')][switch]$PgoCollect,
+    [Parameter(ParameterSetName='Build')][switch]$PgoUse,
     [Parameter(ParameterSetName='Deploy')][switch]$DeployBuilt,
     [Parameter(ParameterSetName='Deploy')][string]$ResumeFromBackup,
     [Parameter(ParameterSetName='Rollback')][switch]$Rollback
@@ -13,6 +15,12 @@ $install = 'D:\GTA6\VODKA'
 $work = 'D:\GTA6\work\vodka-device'
 $build = Join-Path $work 'build'
 $marker = Join-Path $build 'build.json'
+$pgoDir = Join-Path $work 'pgo'
+$pgoRaw = Join-Path $pgoDir 'raw'
+$pgoMerged = Join-Path $pgoDir 'merged.profdata'
+$pgoCollectMarker = Join-Path $pgoDir 'collect.json'
+
+if ($PgoCollect -and $PgoUse) { throw '-PgoCollect 与 -PgoUse 不能同时指定。' }
 
 if ($Rollback) {
     & (Join-Path $PSScriptRoot 'device-deploy.ps1') -Rollback
@@ -74,12 +82,54 @@ if (!$DeployBuilt) {
         }
     }
 
-    $id = $revision.Substring(0,12) + '-device-' + (Get-Date -Format 'yyyyMMddHHmmss')
+    $tag = if ($PgoCollect) { 'device-pgo-gen' } elseif ($PgoUse) { 'device-pgo' } else { 'device' }
+    $id = $revision.Substring(0,12) + "-$tag-" + (Get-Date -Format 'yyyyMMddHHmmss')
     $env:VODKA_BUILD_ID = $id
+    $env:CARGO_PROFILE_RELEASE_DEBUG = 'line-tables-only'
+
+    if ($PgoCollect) {
+        New-Item -ItemType Directory -Path $pgoRaw -Force | Out-Null
+        Get-ChildItem -LiteralPath $pgoRaw -Filter '*.profraw' -File -ErrorAction SilentlyContinue | Remove-Item -Force
+        $env:CARGO_PROFILE_RELEASE_LTO = 'thin'
+        $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
+        $env:RUSTFLAGS = "-C target-cpu=native -C profile-generate=$pgoRaw"
+        $env:CARGO_TARGET_DIR = Join-Path $build 'core-pgo-gen'
+        $core = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc\release\vodka.exe'
+        Push-Location $project
+        try {
+            cargo build --locked --release -j 6 -p larp --target x86_64-pc-windows-msvc
+            if ($LASTEXITCODE) { throw 'PGO 采样版内核编译失败。' }
+        } finally { Pop-Location }
+        if (![Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($core)).Contains("VODKA-BUILD-ID:$id;")) {
+            throw "构建编号不一致 $core"
+        }
+        [ordered]@{
+            revision=$revision; buildId=$id; core=$core; rawDir=$pgoRaw
+            coreSha256=(Get-FileHash -LiteralPath $core).Hash
+        } | ConvertTo-Json | Set-Content -LiteralPath $pgoCollectMarker -Encoding utf8NoBOM
+        Get-Content -LiteralPath $pgoCollectMarker
+        return
+    }
+
+    $coreFlags = '-C target-cpu=native'
+    if ($PgoUse) {
+        $sysroot = (rustc "+$toolchain" --print sysroot).Trim()
+        if ($LASTEXITCODE -or !$sysroot) { throw '无法定位 Rust sysroot。' }
+        $profdataTool = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-msvc\bin\llvm-profdata.exe'
+        if (!(Test-Path -LiteralPath $profdataTool -PathType Leaf)) {
+            throw '未找到与当前 rustc 匹配的 llvm-profdata，请先运行 rustup component add llvm-tools。'
+        }
+        $rawFiles = @(Get-ChildItem -LiteralPath $pgoRaw -Filter '*.profraw' -File -ErrorAction SilentlyContinue | Where-Object Length -gt 0)
+        if ($rawFiles.Count -eq 0) { throw "未在 $pgoRaw 找到有效的 .profraw 采样文件，请先运行 PGO 采样版游玩 3~5 分钟。" }
+        New-Item -ItemType Directory -Path $pgoDir -Force | Out-Null
+        & $profdataTool merge -o $pgoMerged @($rawFiles.FullName)
+        if ($LASTEXITCODE -or !(Test-Path -LiteralPath $pgoMerged -PathType Leaf)) { throw 'llvm-profdata 合并失败。' }
+        $coreFlags = "-C target-cpu=native -C profile-use=$pgoMerged -C llvm-args=-pgo-warn-missing-function"
+    }
+
     $env:CARGO_PROFILE_RELEASE_LTO = 'fat'
     $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
-    $env:CARGO_PROFILE_RELEASE_DEBUG = 'line-tables-only'
-    $env:RUSTFLAGS = '-C target-cpu=native'
+    $env:RUSTFLAGS = $coreFlags
     $env:CARGO_TARGET_DIR = Join-Path $build 'core'
     $core = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc\release\vodka.exe'
     Push-Location $project
@@ -88,6 +138,7 @@ if (!$DeployBuilt) {
         if ($LASTEXITCODE) { throw '本机内核编译失败。' }
     } finally { Pop-Location }
 
+    $env:RUSTFLAGS = '-C target-cpu=native'
     $env:CARGO_TARGET_DIR = Join-Path $build 'launcher'
     $launcher = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc\release\larp-launcher.exe'
     Push-Location (Join-Path $project 'launcher')

@@ -48,6 +48,8 @@ struct CacheView {
 }
 
 fn run(every: u64, trim: bool) {
+    #[cfg(windows)]
+    crate::device_placement::bind_background("driver-cache");
     use windows::Win32::System::Threading::{
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
     };
@@ -62,9 +64,19 @@ fn run(every: u64, trim: bool) {
         let views = find();
         done.retain(|view| views.contains(view));
         let mapped: u64 = views.iter().map(|v| v.len as u64).sum();
+        let fresh: Vec<_> = views.iter().filter(|v| !done.contains(v)).collect();
+        if trim && fresh.is_empty() {
+            tracing::debug!(
+                "driver shader cache (LARP_DRIVER_CACHE_TRIM), look {look} of {LOOKS}: {} views of {} MB mapped; \
+                 no new views to trim ({} ms)",
+                views.len(),
+                mapped >> 20,
+                t0.elapsed().as_millis(),
+            );
+            continue;
+        }
         // What came back in views taken out at earlier looks (still mapped).
         let back: u64 = done.iter().map(|v| resident(v.base, v.len)).sum();
-        let fresh: Vec<_> = views.iter().filter(|v| !done.contains(v)).collect();
         let before: u64 = fresh.iter().map(|v| resident(v.base, v.len)).sum();
         let mut after = before;
         let mut skipped = 0;

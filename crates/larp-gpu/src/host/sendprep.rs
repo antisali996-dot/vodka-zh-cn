@@ -222,6 +222,14 @@ struct Prefix {
     read: Vec<(usize, usize)>,
 }
 
+impl super::Reuse for Prefix {
+    fn reuse(&mut self) {
+        self.written.reuse();
+        self.by_copy.reuse();
+        self.read.reuse();
+    }
+}
+
 impl Prefix {
     fn take(&mut self, summaries: &[Summary]) {
         let writes = || summaries.iter().flat_map(|s| s.writes.iter().copied());
@@ -281,18 +289,28 @@ struct Plan {
 
 /// Plans the cuts of `lists` (the call's lists that run at once).
 fn plan(lists: &[This]) -> Plan {
+    thread_local! {
+        static PLAN_SEEN: RefCell<super::FastSet<This>> = RefCell::new(super::FastSet::default());
+        static PLAN_WRITTEN: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
+        static PLAN_BY_COPY: RefCell<Vec<(usize, usize, usize)>> = const { RefCell::new(Vec::new()) };
+    }
     let n = lists.len();
-    let mut seen = super::FastSet::<This>::default();
-    if lists.iter().copied().filter(|list| !list.is_null()).any(|list| !seen.insert(list)) {
-        add(CUT_TWICE, 1);
-        return Plan { bounds: vec![0, n], hosts: Vec::new(), summaries: Vec::new() };
+    {
+        let mut seen = super::Pooled::take(&PLAN_SEEN);
+        if lists.iter().copied().filter(|list| !list.is_null()).any(|list| !seen.insert(list)) {
+            add(CUT_TWICE, 1);
+            return Plan { bounds: vec![0, n], hosts: Vec::new(), summaries: Vec::new() };
+        }
     }
     let hosts: Vec<Vec<&super::HostList>> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
     let counts: Vec<usize> = hosts.iter().map(Vec::len).collect();
-    let (written, by_copy) = {
+    let mut written = super::Pooled::take(&PLAN_WRITTEN);
+    let mut by_copy = super::Pooled::take(&PLAN_BY_COPY);
+    {
         let line = super::line();
-        (line.written.clone(), line.by_copy.clone())
-    };
+        written.extend_from_slice(&line.written);
+        by_copy.extend_from_slice(&line.by_copy);
+    }
     let sums: Vec<Summary> = lists.iter().zip(&hosts).map(|(&list, hosts)| {
         let mut summary = summary(hosts, Some((&written, &by_copy)));
         // Keep setup syncs in the first group because they order the whole
@@ -305,17 +323,27 @@ fn plan(lists: &[This]) -> Plan {
 }
 
 fn cut_bounds(sums: &[Summary], groups: usize) -> Vec<usize> {
+    thread_local! {
+        static CUT_PREFIX: RefCell<Prefix> = RefCell::new(Prefix::default());
+    }
     let n = sums.len();
     let total: u64 = sums.iter().map(|s| s.weight).sum();
     if total < MIN_WEIGHT {
         add(SMALL, 1);
         return vec![0, n];
     }
-    let targets: Vec<u64> = (1..groups).map(|k| total >> (groups - k)).collect();
-    let mut bounds = vec![0];
+    let target_count = groups.saturating_sub(1).min(2);
+    let mut target_buf = [0u64; 2];
+    for (idx, slot) in target_buf.iter_mut().take(target_count).enumerate() {
+        let k = idx + 1;
+        *slot = total >> (groups - k);
+    }
+    let targets = &target_buf[..target_count];
+    let mut bounds = Vec::with_capacity(groups + 1);
+    bounds.push(0);
     let mut t = 0;
     let mut weight = 0u64;
-    let mut prefix = Prefix::default();
+    let mut prefix = super::Pooled::take(&CUT_PREFIX);
     let mut covered = 0;
     let mut tries = 0;
     for j in 1..n {

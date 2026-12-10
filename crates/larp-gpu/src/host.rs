@@ -3792,6 +3792,53 @@ impl<K, S: Default> Reuse for std::collections::HashSet<K, S> {
     }
 }
 
+/// Borrows a reusable scratch container from a thread-local slot and returns
+/// it (cleared, capacity capped at [`KEEP_BYTES`]) on drop, even on early return
+/// or panic.
+pub(crate) struct Pooled<T: Reuse + Default + 'static> {
+    slot: &'static std::thread::LocalKey<std::cell::RefCell<T>>,
+    value: T,
+}
+
+impl<T: Reuse + Default + 'static> Pooled<T> {
+    pub(crate) fn take(slot: &'static std::thread::LocalKey<std::cell::RefCell<T>>) -> Self {
+        let mut value = slot
+            .try_with(|cell| {
+                cell.try_borrow_mut()
+                    .map(|mut guard| std::mem::take(&mut *guard))
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        value.reuse();
+        Self { slot, value }
+    }
+}
+
+impl<T: Reuse + Default + 'static> std::ops::Deref for Pooled<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T: Reuse + Default + 'static> std::ops::DerefMut for Pooled<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.value
+    }
+}
+
+impl<T: Reuse + Default + 'static> Drop for Pooled<T> {
+    fn drop(&mut self) {
+        self.value.reuse();
+        let value = std::mem::take(&mut self.value);
+        let _ = self.slot.try_with(|cell| {
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                *guard = value;
+            }
+        });
+    }
+}
+
 impl Drop for Deferred {
     fn drop(&mut self) {
         ALIVE[6].fetch_sub(self.uploads.len() as u64, Ordering::Relaxed);
@@ -9873,12 +9920,27 @@ impl Host {
         let (lock, before) = ((locked - called).as_micros() as u64, (started - locked).as_micros() as u64);
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::Submissions, 1);
-        let mut lists: Vec<Option<ID3D12CommandList>> = Vec::with_capacity(2 * runs.len());
+        thread_local! {
+            static SUBMIT_LISTS: std::cell::RefCell<Vec<Option<ID3D12CommandList>>> =
+                const { std::cell::RefCell::new(Vec::new()) };
+            static SUBMIT_PRELUDE: std::cell::RefCell<Vec<PreludeWork<CardFill>>> =
+                const { std::cell::RefCell::new(Vec::new()) };
+            static SUBMIT_ENDS: std::cell::RefCell<Vec<usize>> =
+                const { std::cell::RefCell::new(Vec::new()) };
+            static ASK_SPANS: std::cell::RefCell<FastMap<usize, (usize, usize)>> =
+                std::cell::RefCell::new(FastMap::default());
+            static ASK_RANGES: std::cell::RefCell<Vec<(usize, usize)>> =
+                const { std::cell::RefCell::new(Vec::new()) };
+            static FILL_WAITS: std::cell::RefCell<FastMap<usize, Vec<(usize, usize)>>> =
+                std::cell::RefCell::new(FastMap::default());
+        }
+        let mut lists = Pooled::take(&SUBMIT_LISTS);
+        lists.reserve(2 * runs.len());
         // Where each run's lists start in `lists`.
         #[cfg(feature = "diagnostics")]
         let mut firsts = (!late && timing()).then(|| Vec::with_capacity(runs.len()));
         let mut batch = Batch::default();
-        let mut prelude = Vec::new();
+        let mut prelude = Pooled::take(&SUBMIT_PRELUDE);
         let mut title_tail: Option<&HostList> = None;
         let fold_barriers = !own && !dred_on();
         #[cfg(feature = "diagnostics")]
@@ -9901,7 +9963,7 @@ impl Host {
         // (`crate::watch::ask_once`): per copy, the span of its refreshed
         // ranges.
         {
-            let mut spans: FastMap<usize, (usize, usize)> = FastMap::default();
+            let mut spans = Pooled::take(&ASK_SPANS);
             let mut add = |shadow: &std::sync::Arc<crate::shadow::Shadow>, a, b| {
                 if !shadow.unwatched() {
                     let span = spans.entry(std::sync::Arc::as_ptr(shadow) as usize).or_insert((a, b));
@@ -9932,7 +9994,8 @@ impl Host {
                     }
                 }
             });
-            let ranges: Vec<(usize, usize)> = spans.into_values().collect();
+            let mut ranges = Pooled::take(&ASK_RANGES);
+            ranges.extend(spans.values().copied());
             crate::watch::ask_once(&ranges);
             // Steps planned for the card whose source the title wrote under
             // the flights' writes: off the plan, and if that blocks the
@@ -9972,22 +10035,23 @@ impl Host {
         crate::vmcalls::set(crate::vmcalls::Phase::Refresh);
         let mut noted = PreludeNotes::default();
         // Where groups of `lists` end ([`Host::send_groups`]).
-        let mut ends: Vec<usize> = Vec::new();
-        let fill_waits = PLANNED.with(|p| {
-            let mut waits = FastMap::<usize, Vec<_>>::default();
+        let mut ends = Pooled::take(&SUBMIT_ENDS);
+        let mut fill_waits = Pooled::take(&FILL_WAITS);
+        PLANNED.with(|p| {
             for plan in p.borrow().values() {
                 if let &Planned::Wait(list, a, b) = plan {
-                    waits.entry(list).or_default().push((a, b));
+                    fill_waits.entry(list).or_default().push((a, b));
                 }
             }
-            waits
         });
         for (i, list) in runs.iter().enumerate() {
             crate::submitzones::to(crate::submitzones::Place::Steps);
             // Fills of this list to be done on the CPU once the flights
             // that write their bytes have landed ([`fill_late`]): waited
             // for here, with no list's steps under way.
-            if let Some(waits) = fill_waits.get(&i) {
+            if !fill_waits.is_empty()
+                && let Some(waits) = fill_waits.get(&i)
+            {
                 let met = |line: &Line| waits.iter().any(|&(a, b)| touches(&line.written, a, b));
                 if met(&line()) {
                     if let Some(prelude) = &mut prelude_sends {
@@ -13900,6 +13964,8 @@ impl Meter {
             let _ = std::thread::Builder::new()
                 .name("larp-caption".into())
                 .spawn(|| {
+                    #[cfg(windows)]
+                    crate::device_placement::bind_background("window-caption");
                     loop {
                         let next = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
                         match next {

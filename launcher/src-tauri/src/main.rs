@@ -325,23 +325,37 @@ fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
 #[used]
 static BUILD_ID: &str = concat!("VODKA-BUILD-ID:", env!("VODKA_BUILD_ID"), ";");
 
+fn portable_or_fixed_base() -> Option<PathBuf> {
+    let user_data = Path::new("F:/UserData");
+    let portable = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_owned))
+        .filter(|dir| dir.join("launcher-config.json").is_file());
+    if let Some(dir) = portable {
+        Some(dir)
+    } else if user_data.is_dir() {
+        Some(user_data.join("larp-launcher"))
+    } else {
+        None
+    }
+}
+
 fn main() {
     std::hint::black_box(BUILD_ID);
+    // Headless direct launch: bypass WebView2 completely when config is ready.
+    if std::env::args_os().any(|arg| arg == "--device-play")
+        && let Some(base) = portable_or_fixed_base()
+        && let Ok(code) = process::run_device_play(&base)
+    {
+        std::process::exit(code);
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             updater::cleanup_old_launcher();
-            let user_data = Path::new("F:/UserData");
-            let portable = std::env::current_exe()
-                .ok()
-                .and_then(|exe| exe.parent().map(Path::to_owned))
-                .filter(|dir| dir.join("launcher-config.json").is_file());
-            let base = if let Some(dir) = portable {
-                dir
-            } else if user_data.is_dir() {
-                user_data.join("larp-launcher")
-            } else {
-                app.path().app_config_dir()?
+            let base = match portable_or_fixed_base() {
+                Some(dir) => dir,
+                None => app.path().app_config_dir()?,
             };
             let webview_data = base.join("webview");
             fs::create_dir_all(&webview_data)?;

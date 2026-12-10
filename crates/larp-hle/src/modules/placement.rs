@@ -302,7 +302,7 @@ fn chosen() -> Option<usize> {
         && let Ok(cores) = classed_cores()
         && let Some(efficiency) = device_efficiency_mask(&cores, allowed as u64, wanted)
     {
-        larp_gpu::device_placement::configure(efficiency as usize);
+        larp_gpu::device_placement::configure(efficiency as usize, allowed);
         tracing::info!(p_cores = listed(wanted), e_cores = listed(efficiency),
             "device placement: frame/game threads on P cores; selected compile and storage workers on E cores");
         return Some(wanted as usize);
@@ -659,7 +659,7 @@ pub(crate) fn module() -> HleModule {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONSOLE_PROCESSORS, largest_cache_mask};
+    use super::{CONSOLE_PROCESSORS, device_efficiency_mask, largest_cache_mask};
 
     #[test]
     fn device_e_cores_are_selected_by_windows_class() {

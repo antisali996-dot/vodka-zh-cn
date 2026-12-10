@@ -10,7 +10,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
     config::{self, Config, GAME_EXE},
@@ -99,7 +99,7 @@ pub(crate) fn run_nvprofile_elevated(_exe: &Path, _root: &Path) -> bool {
 /// Silently ensures the NVIDIA driver shader-heap profile is registered for
 /// `vodka.exe` before launching Play; prompts UAC once only when exit code 2
 /// indicates the profile needs administrator privileges to be created/updated.
-fn ensure_nvprofile(exe: &Path, root: &Path, output: &mut Output) {
+fn ensure_nvprofile_with(exe: &Path, root: &Path, mut emit: impl FnMut(bool, &str)) {
     let is_nvidia = crate::hardware::detect()
         .gpu
         .is_some_and(|gpu| gpu.to_ascii_lowercase().contains("nvidia"));
@@ -110,14 +110,101 @@ fn ensure_nvprofile(exe: &Path, root: &Path, output: &mut Output) {
         return;
     };
     if status.code() == Some(2) {
-        output.message("Applying NVIDIA driver shader profile (UAC prompt)…");
-        output.note("NVIDIA driver shader heap profile needs one-time administrator approval.");
+        emit(true, "Applying NVIDIA driver shader profile (UAC prompt)…");
+        emit(false, "NVIDIA driver shader heap profile needs one-time administrator approval.");
         if run_nvprofile_elevated(exe, root) {
-            output.note("NVIDIA driver shader heap profile applied.");
+            emit(false, "NVIDIA driver shader heap profile applied.");
         } else {
-            output.note("Skipped NVIDIA driver shader heap profile (elevation canceled or failed); continuing launch.");
+            emit(false, "Skipped NVIDIA driver shader heap profile (elevation canceled or failed); continuing launch.");
         }
     }
+}
+
+fn ensure_nvprofile(exe: &Path, root: &Path, output: &mut Output) {
+    ensure_nvprofile_with(exe, root, |is_status, text| {
+        if is_status {
+            output.message(text);
+        } else {
+            output.note(text);
+        }
+    });
+}
+
+/// Launches `vodka.exe` directly without initializing WebView2 (`--device-play`),
+/// keeping the same config validation, environment setup, and `logs/launcher.log`
+/// format while saving ~150-350 MB of resident Chromium memory on 16 GiB hosts.
+pub fn run_device_play(base: &Path) -> Result<i32> {
+    let config = Config::load(base)?;
+    config.validate()?;
+    let root = runtime_dir(&config.paths.larp_exe)?;
+    let mut command = prepare_command(&config, &root, Kind::Play)?;
+    let logs = base.join("logs");
+    fs::create_dir_all(&logs)?;
+    let mut log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(logs.join("launcher.log"))?;
+    let _ = writeln!(
+        log,
+        "[launcher] Play • {}",
+        config.paths.larp_exe.display()
+    );
+    ensure_nvprofile_with(&config.paths.larp_exe, &root, |is_status, text| {
+        if !is_status {
+            let _ = writeln!(log, "[launcher] {text}");
+        }
+    });
+    let mut child = command.spawn().context("Starting vodka.exe")?;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (send, receive) = mpsc::channel();
+    let error_send = send.clone();
+    thread::spawn(move || read_lines(stdout, "stdout", send));
+    thread::spawn(move || read_lines(stderr, "stderr", error_send));
+    let mut exit = None;
+    let mut disconnected = false;
+    let mut exited_at = None;
+    while exit.is_none() || !disconnected {
+        match receive.recv_timeout(Duration::from_millis(60)) {
+            Ok(line) => {
+                let _ = writeln!(log, "[{}] {}", line.source, line.text);
+                for _ in 0..255 {
+                    match receive.try_recv() {
+                        Ok(more) => {
+                            let _ = writeln!(log, "[{}] {}", more.source, more.text);
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            disconnected = true;
+                            break;
+                        }
+                        Err(mpsc::TryRecvError::Empty) => break,
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => disconnected = true,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if exit.is_none() {
+            exit = child.try_wait()?;
+            if exit.is_some() {
+                exited_at = Some(Instant::now());
+            }
+        }
+        if exited_at.is_some_and(|time| time.elapsed() > Duration::from_secs(1)) {
+            break;
+        }
+        if disconnected && exit.is_none() {
+            thread::sleep(Duration::from_millis(60));
+        }
+    }
+    let status = exit.unwrap();
+    let message = if status.success() {
+        "Play finished".to_owned()
+    } else {
+        format!("Play exited with {}", status)
+    };
+    let _ = writeln!(log, "[launcher] {message}");
+    Ok(status.code().unwrap_or(1))
 }
 
 pub fn runtime_dir(exe: &Path) -> Result<PathBuf> {
@@ -472,7 +559,16 @@ impl Output {
         for line in lines {
             let _ = writeln!(self.log, "[{}] {}", line.source, line.text);
         }
-        let _ = self.app.emit("process-log", lines);
+        // Skip WebView2 IPC wakeups during Play while the launcher window is minimized;
+        // every line is already persisted to logs/launcher.log.
+        let suppress_ui = self.status.kind == Kind::Play
+            && self
+                .app
+                .get_webview_window("main")
+                .is_some_and(|window| window.is_minimized().unwrap_or(false));
+        if !suppress_ui {
+            let _ = self.app.emit("process-log", lines);
+        }
     }
 
     fn note(&mut self, text: impl Into<String>) {

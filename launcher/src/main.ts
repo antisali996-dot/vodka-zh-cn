@@ -116,7 +116,7 @@ const TITLE_CASE: Values = {
   full: '完整',
 }
 
-const MAX_LOG_LINES = 8000
+const MAX_LOG_LINES = 2000
 const app = document.querySelector<HTMLDivElement>('#app')!
 
 /* Application State */

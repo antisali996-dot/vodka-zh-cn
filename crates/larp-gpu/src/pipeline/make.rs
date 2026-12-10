@@ -1319,14 +1319,17 @@ fn disable_worker_power_throttling() {
     }
 }
 
-/// Keeps a pipeline worker at `THREAD_PRIORITY_NORMAL` during bulk startup /
-/// loading builds (`bulk == true`) and `THREAD_PRIORITY_BELOW_NORMAL` during
-/// gameplay (`bulk == false`), avoiding redundant syscalls in steady state.
+/// Keeps a pipeline worker at `THREAD_PRIORITY_NORMAL` (and full process cores
+/// on hybrid device builds) during bulk startup / loading builds (`bulk == true`)
+/// and drops back to `THREAD_PRIORITY_BELOW_NORMAL` on E cores during gameplay
+/// (`bulk == false`), avoiding redundant syscalls in steady state.
 fn sync_worker_priority(bulk: bool, current_bulk: &mut Option<bool>) {
     if *current_bulk == Some(bulk) {
         return;
     }
     *current_bulk = Some(bulk);
+    #[cfg(windows)]
+    crate::device_placement::set_bulk_compile(bulk);
     // SAFETY: a plain call on our own thread.
     unsafe {
         use windows::Win32::System::Threading::{
@@ -1365,6 +1368,7 @@ fn workers() -> bool {
                         WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
                         WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
                         finished();
+                        sync_worker_priority(bulk_building(), &mut current_bulk);
                     }
                 });
             if let Err(e) = spawned {
