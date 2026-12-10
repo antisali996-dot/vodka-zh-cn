@@ -110,7 +110,7 @@ function Get-PreservedState($config) {
     return ($state | ConvertTo-Json -Compress)
 }
 
-function Invoke-StartupCheck($config,$binary) {
+function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice) {
     $trial = Join-Path $work ('smoke-' + [guid]::NewGuid().ToString('N'))
     $runtime = Join-Path $trial 'runtime'
     $data = Join-Path $trial 'data'
@@ -133,7 +133,7 @@ function Invoke-StartupCheck($config,$binary) {
             Copy-Item -LiteralPath $config.paths.bindings -Destination $bindings
         }
         if (Test-Path -LiteralPath $config.paths.cacheDir) {
-            robocopy $config.paths.cacheDir $cached /E /XJ /COPY:DAT /R:0 /W:0 /MT:8 /NFL /NDL /NJH /NJS /NP
+            robocopy $config.paths.cacheDir $cached /E /XJ /COPY:DAT /R:0 /W:0 /MT:8 /NFL /NDL /NJH /NJS /NP | Out-Host
             if ($LASTEXITCODE -ge 8) { throw '自检缓存副本复制失败。' }
         }
         $info = [Diagnostics.ProcessStartInfo]::new()
@@ -182,11 +182,19 @@ function Invoke-StartupCheck($config,$binary) {
                 $log = [IO.File]::ReadAllText($stderr)
                 if ($log -match 'panicked at|host GPU device removed|fatal error') { throw '自检日志出现致命错误。' }
                 $success = $log -match 'swap chain: presenting to a window' -and
-                    $log -match 'device placement: background worker on E cores' -and
+                    (!$requireDevice -or $log -match 'device placement: background worker on E cores') -and
                     [regex]::Matches($log,'\b[0-9.]+ fps, [0-9.]+ ms/frame').Count -ge 2
             } until ($success -or $timer.Elapsed.TotalSeconds -ge 100)
             if (!$success) { throw '启动自检未在 100 秒内输出足够画面与线程日志。' }
-            Write-Host "实机启动自检通过（$([math]::Round($timer.Elapsed.TotalSeconds,1)) 秒内达到两个帧时间报告）。"
+            $t0 = [regex]::Match($log,'(?m)^([0-9T:.\-]+Z).*vodka build').Groups[1].Value
+            $t1 = [regex]::Match($log,'(?m)^([0-9T:.\-]+Z).*swap chain: presenting').Groups[1].Value
+            $first = if ($t0 -and $t1) {
+                [math]::Round(([DateTimeOffset]::Parse($t1)-[DateTimeOffset]::Parse($t0)).TotalSeconds,2)
+            }
+            $workers = [regex]::Match($log,'host pipeline workers: started workers=(\d+)').Groups[1].Value
+            $kept = [regex]::Match($log,'up to (\d+) MB of returned arena pages').Groups[1].Value
+            Write-Host "$label 实机启动自检通过（交换链 $first 秒，管线编译线程 $workers，arena 留存上限 $kept MiB）。"
+            [pscustomobject]@{label=$label;swapChainSeconds=$first;workers=$workers;idleArenaMiB=$kept}
         } finally {
             if (!$process.HasExited) {
                 if (!$process.CloseMainWindow() -or !$process.WaitForExit(8000)) { $process.Kill(); $process.WaitForExit() }
@@ -200,7 +208,7 @@ function Invoke-StartupCheck($config,$binary) {
         foreach($name in 'stdout.log','stderr.log') {
             $source=Join-Path $trial $name
             if (Test-Path -LiteralPath $source) {
-                Copy-Item -LiteralPath $source -Destination (Join-Path $logRoot ("$($Manifest.buildId)-$name"))
+                Copy-Item -LiteralPath $source -Destination (Join-Path $logRoot ("$($Manifest.buildId)-$label-$name"))
             }
         }
         $resolved=(Resolve-Path -LiteralPath $trial).Path
@@ -229,7 +237,14 @@ foreach ($entry in $paths.Values) {
     if ((Get-FileHash -LiteralPath $entry.file).Hash -ne $entry.sha256) { throw '新构建的文件校验失败。' }
 }
 $before = Get-PreservedState $config
-Invoke-StartupCheck $config $Manifest.core
+$baseline = $null
+if (!(Test-Path -LiteralPath $latest)) {
+    # Same personal settings and independent copies of the same starting cache.
+    # Only compare startup, not gameplay or frame generation configurations.
+    try { $baseline = Invoke-StartupCheck $config (Join-Path $install 'vodka.exe') 'baseline' $false }
+    catch { Write-Warning "旧版对照启动未完成 $($_.Exception.Message)" }
+}
+$device = Invoke-StartupCheck $config $Manifest.core 'device' $true
 Close-IdleLaunchers
 if ((Get-PreservedState $config) -ne $before) { throw '自检期间用户文件发生变化，部署已中止。' }
 $backup = New-BinaryBackup
@@ -243,6 +258,7 @@ try {
 $deployment = [ordered]@{
     backup=$backup; buildId=$Manifest.buildId; revision=$Manifest.revision
     preservation=($before | ConvertFrom-Json)
+    startup=[ordered]@{baseline=$baseline;device=$device}
 }
 $deployment | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $latest -Encoding utf8NoBOM
 Write-Host "已替换并校验两个 exe，个人配置、存档、mods 内容与缓存元数据检查一致。回滚备份 $($backup.directory)"
