@@ -267,6 +267,7 @@ if ($ResumeFromBackup) {
         $out = [IO.File]::ReadAllText("$prefix-stdout.log")
         $effective[$label] = [regex]::Match($out,'options set: ([^\r\n]+)').Groups[1].Value
         if (!$effective[$label] -or $log -match 'panicked at|host GPU device removed|fatal error' -or
+            $log -match 'dstorage store: new[^\r\n]*emptied_mb=(?!0\b)\d+' -or
             [regex]::Matches($log,'\b[0-9.]+ fps, [0-9.]+ ms/frame').Count -lt 2) {
             throw "启动记录未通过复核 $label"
         }

@@ -28,6 +28,8 @@
 - 内核与启动器按 `target-cpu=native`、Fat LTO、`codegen-units=1` 编译，检查 AVX2 可用。保留行号 PDB 供故障定位。
 - GPU 区域重叠日志来自 descriptor 主机侧的窗口映射。日志中有 `descriptor/host.rs:2417` 和 `:2759` 两处调用点，`shadow.rs` 发现对齐窗口与 GPU 持有缓冲区相交，窗口取的是主机副本，可能与 GPU 写入不同。现有日志没有证明具体渲染缺陷或可安全修复的同步点，因此保留原逻辑和错误级别。
 
+- 保持 BCPack 源码为 LF，避免 Windows 检出换行差异改变 DirectStorage 缓存的解码器标识。隔离自检遇到旧缓存会被清空的记录时停止部署。
+
 ## 构建、回滚与上游同步
 
 - 双击 `构建并部署本机版.cmd` 进行完整流程，或运行 `pwsh -NoProfile -File .\scripts\device-maintain.ps1`。需要 Rust stable、MSVC、Windows SDK/DXC、Node.js、pnpm 和 WebView2。检查打包后的源提交、构建 ID 和 SHA-256 后，先做隔离启动自检，再备份并替换两个 exe。
