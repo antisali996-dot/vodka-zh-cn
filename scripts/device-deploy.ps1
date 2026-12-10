@@ -248,8 +248,8 @@ if ($ResumeFromBackup) {
     $saved = Get-Content -LiteralPath (Join-Path $resume 'manifest.json') -Raw | ConvertFrom-Json
     foreach ($name in 'vodka.exe','launcher-config.json','data\7952987A\settings.ini') {
         $expected = ($saved | Where-Object Path -eq $name).SHA256
-        if (!$expected -or (Get-FileHash -LiteralPath (Join-Path $install $name)).Hash -ne $expected
-            -or (Get-FileHash -LiteralPath (Join-Path $resume $name)).Hash -ne $expected) {
+        if (!$expected -or (Get-FileHash -LiteralPath (Join-Path $install $name)).Hash -ne $expected -or
+            (Get-FileHash -LiteralPath (Join-Path $resume $name)).Hash -ne $expected) {
             throw "恢复点与现用文件不符 $name"
         }
     }
@@ -262,12 +262,12 @@ if ($ResumeFromBackup) {
         $log = [IO.File]::ReadAllText($logFile.FullName)
         $out = [IO.File]::ReadAllText("$prefix-stdout.log")
         $effective[$label] = [regex]::Match($out,'options set: ([^\r\n]+)').Groups[1].Value
-        if (!$effective[$label] -or $log -match 'panicked at|host GPU device removed|fatal error'
-            -or [regex]::Matches($log,'\b[0-9.]+ fps, [0-9.]+ ms/frame').Count -lt 2) {
+        if (!$effective[$label] -or $log -match 'panicked at|host GPU device removed|fatal error' -or
+            [regex]::Matches($log,'\b[0-9.]+ fps, [0-9.]+ ms/frame').Count -lt 2) {
             throw "启动记录未通过复核 $label"
         }
-        if ($label -eq 'device' -and (!$log.Contains("VODKA-BUILD-ID:$($Manifest.buildId);")
-            -or $log -notmatch 'background worker on E cores')) { throw '专属构建或 E 核日志未通过复核。' }
+        if ($label -eq 'device' -and (!$log.Contains("VODKA-BUILD-ID:$($Manifest.buildId);") -or
+            $log -notmatch 'background worker on E cores')) { throw '专属构建或 E 核日志未通过复核。' }
         $t0 = [regex]::Match($log,'(?m)^([0-9T:.\-]+Z).*vodka build').Groups[1].Value
         $t1 = [regex]::Match($log,'(?m)^([0-9T:.\-]+Z).*swap chain: presenting').Groups[1].Value
         if (!$t0 -or !$t1) { throw "启动计时缺失 $label" }
