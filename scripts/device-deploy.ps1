@@ -1,4 +1,4 @@
-[CmdletBinding(DefaultParameterSetName='Deploy')]
+﻿[CmdletBinding(DefaultParameterSetName='Deploy')]
 param(
     [Parameter(ParameterSetName='Deploy', Mandatory)]$Manifest,
     [Parameter(ParameterSetName='Deploy')][string]$ResumeFromBackup,
@@ -221,7 +221,15 @@ function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice
         if ($resolved.StartsWith($work+'\smoke-',[StringComparison]::OrdinalIgnoreCase) -and
             (Split-Path -Parent $resolved) -eq $work) {
             # This cache is a disposable validation copy created by this invocation.
-            Remove-Item -LiteralPath $resolved -Recurse -Force
+            for ($attempt = 1; $attempt -le 10; $attempt++) {
+                try {
+                    Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop
+                    break
+                } catch {
+                    if ($attempt -eq 10) { throw }
+                    Start-Sleep -Seconds 1
+                }
+            }
         }
     }
 }
