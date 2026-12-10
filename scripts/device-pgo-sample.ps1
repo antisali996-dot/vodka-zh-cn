@@ -22,9 +22,21 @@ if ((Get-FileHash -LiteralPath $collect.core).Hash -ne $collect.coreSha256) {
 $config = Get-Content -LiteralPath (Join-Path $install 'launcher-config.json') -Raw | ConvertFrom-Json
 New-Item -ItemType Directory -Path $collect.rawDir -Force | Out-Null
 
+# Stage runtime DLLs (D3D12 Agility SDK, SDL3, DLSS, Streamline, MFG) beside the
+# instrumented vodka.exe so D3D12SDKPath resolves relative to the executable directory.
+$runtime = Join-Path $pgoDir 'runtime'
+New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+Copy-Item -LiteralPath $collect.core -Destination (Join-Path $runtime 'vodka.exe') -Force
+foreach ($name in 'D3D12','dlss','streamline','mfg','fsr','SDL3.dll','RTX40MFG-UI.ini','RTX40MFG-UI-layout.ini') {
+    $src = Join-Path $install $name
+    if (Test-Path -LiteralPath $src) {
+        Copy-Item -LiteralPath $src -Destination $runtime -Recurse -Force
+    }
+}
+
 $info = [Diagnostics.ProcessStartInfo]::new()
-$info.FileName = $collect.core
-$info.WorkingDirectory = $install
+$info.FileName = Join-Path $runtime 'vodka.exe'
+$info.WorkingDirectory = $runtime
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $false
 
@@ -45,9 +57,9 @@ $vars = @{
     LARP_SHADER_REPLACE    = $config.paths.shaderReplace
     LARP_MNK_BINDINGS      = $config.paths.bindings
     LARP_MODS_DIR          = (Join-Path $install 'mods')
-    LARP_DLSS_PATH         = (Join-Path $install 'dlss')
-    LARP_FSR_PATH          = (Join-Path $install 'fsr')
-    LARP_STREAMLINE_DIR    = (Join-Path $install 'streamline')
+    LARP_DLSS_PATH         = (Join-Path $runtime 'dlss')
+    LARP_FSR_PATH          = (Join-Path $runtime 'fsr')
+    LARP_STREAMLINE_DIR    = (Join-Path $runtime 'streamline')
     LARP_RESOLUTION        = $config.launch.resolution
     LARP_RT                = $config.launch.rt
     LARP_SUBRENDER_WORKERS = [string]$config.launch.subrenderWorkers
@@ -62,7 +74,7 @@ if ($config.launch.dlssPreset -and $config.launch.dlssPreset -ne 'default') {
     $vars.LARP_DLSS_PRESET = $config.launch.dlssPreset
 }
 if ($config.launch.useMfgUnlocker) {
-    $mfg = Join-Path $install 'mfg\MFGUnlocker.dll'
+    $mfg = Join-Path $runtime 'mfg\MFGUnlocker.dll'
     if (Test-Path -LiteralPath $mfg -PathType Leaf) { $vars.LARP_MFG_UNLOCKER = $mfg }
 }
 if (!$config.launch.dsTriggers) { $vars.LARP_DS_TRIGGERS = '0' }
