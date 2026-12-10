@@ -179,7 +179,8 @@ function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice
                 Start-Sleep -Seconds 2
                 if ($process.HasExited) { throw "启动自检退出 $($process.ExitCode)" }
                 $errFile.Flush()
-                $log = [IO.File]::ReadAllText($stderr)
+                $reader = [IO.StreamReader]::new([IO.File]::Open($stderr,'Open','Read','ReadWrite'))
+                try { $log = $reader.ReadToEnd() } finally { $reader.Dispose() }
                 if ($log -match 'panicked at|host GPU device removed|fatal error') { throw '自检日志出现致命错误。' }
                 $success = $log -match 'swap chain: presenting to a window' -and
                     (!$requireDevice -or $log -match 'device placement: background worker on E cores') -and
