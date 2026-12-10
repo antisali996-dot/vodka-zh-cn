@@ -160,7 +160,7 @@ function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice
             LARP_RESOLUTION=$config.launch.resolution; LARP_RT=$config.launch.rt
             LARP_SUBRENDER_WORKERS=$config.launch.subrenderWorkers
             LARP_LAZY_PIPELINES=[int]$config.launch.lazyPipelines
-            LARP_LOG='info'; NO_COLOR='1'
+            LARP_LOG='info'; LARP_NO_MODS='1'; NO_COLOR='1'
         }
         if ($config.launch.useMfgUnlocker) {
             $vars.LARP_MFG_UNLOCKER=Join-Path $runtime 'mfg\MFGUnlocker.dll'
