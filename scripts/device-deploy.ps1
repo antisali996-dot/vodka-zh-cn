@@ -1,0 +1,248 @@
+[CmdletBinding(DefaultParameterSetName='Deploy')]
+param(
+    [Parameter(ParameterSetName='Deploy', Mandatory)]$Manifest,
+    [Parameter(ParameterSetName='Rollback', Mandatory)][switch]$Rollback
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$install = 'D:\GTA6\VODKA'
+$work = 'D:\GTA6\work\vodka-device'
+$backups = Join-Path $work 'backups'
+$latest = Join-Path $work 'last-deploy.json'
+$binaries = @('vodka.exe','vodka-launcher-zh-CN.exe')
+
+function Assert-GameStopped {
+    if (Get-Process -Name vodka -ErrorAction SilentlyContinue) { throw '请先退出游戏，再部署或回滚。' }
+}
+
+function Close-IdleLaunchers {
+    Assert-GameStopped
+    foreach ($name in 'vodka-launcher','vodka-launcher-zh-CN') {
+        $path = Join-Path $install "$name.exe"
+        foreach ($app in @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object Path -eq $path)) {
+            if (!$app.CloseMainWindow() -or !$app.WaitForExit(7000)) { throw '请关闭 VODKA 启动器后重试。' }
+        }
+    }
+    Assert-GameStopped
+}
+
+function New-BinaryBackup {
+    New-Item -ItemType Directory -Path $backups -Force | Out-Null
+    $dir = Join-Path $backups ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $saved = [ordered]@{}
+    foreach ($name in $binaries) {
+        $source = Join-Path $install $name
+        $target = Join-Path $dir $name
+        $sha = (Get-FileHash -LiteralPath $source).Hash
+        Copy-Item -LiteralPath $source -Destination $target
+        if ((Get-FileHash -LiteralPath $target).Hash -ne $sha) { throw "备份校验失败 $name" }
+        $saved[$name] = [ordered]@{ file=$target; sha256=$sha }
+    }
+    return [pscustomobject]@{ directory=$dir; binaries=$saved }
+}
+
+function Install-Binaries($files) {
+    # Stage beside each destination for an atomic replacement on the same volume.
+    $staged = @()
+    $done = @()
+    try {
+        foreach ($name in $binaries) {
+            $entry = $files[$name]
+            $target = Join-Path $install $name
+            $stage = $target + '.device-' + [guid]::NewGuid().ToString('N')
+            $item = [pscustomobject]@{ target=$target; stage=$stage; old=$stage+'.previous'; hash=$entry.sha256 }
+            $staged += $item
+            Copy-Item -LiteralPath $entry.file -Destination $stage
+            if ((Get-FileHash -LiteralPath $stage).Hash -ne $item.hash) { throw "待安装程序校验失败 $name" }
+        }
+        foreach ($item in $staged) {
+            [IO.File]::Replace($item.stage,$item.target,$item.old)
+            $done += $item
+            if ((Get-FileHash -LiteralPath $item.target).Hash -ne $item.hash) { throw "安装校验失败 $($item.target)" }
+        }
+    } catch {
+        foreach ($item in $done) {
+            if (Test-Path -LiteralPath $item.old -PathType Leaf) {
+                [IO.File]::Replace($item.old,$item.target,[NullString]::Value)
+            }
+        }
+        throw
+    } finally {
+        foreach ($item in $staged) {
+            foreach ($file in $item.stage,$item.old) {
+                if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file }
+            }
+        }
+    }
+}
+
+function Get-PreservedState($config) {
+    $state = [ordered]@{}
+    $paths = [ordered]@{
+        launcherConfig=(Join-Path $install 'launcher-config.json')
+        gameSettings=(Join-Path $config.paths.dataDir '7952987A\settings.ini')
+        bindings=$config.paths.bindings
+        saves=(Join-Path $config.paths.dataDir '7952987A\saves')
+        mods=(Join-Path $install 'mods')
+        cache=$config.paths.cacheDir
+    }
+    foreach ($key in $paths.Keys) {
+        $path = $paths[$key]
+        if (!$path -or !(Test-Path -LiteralPath $path)) { $state[$key]='missing'; continue }
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $state[$key] = (Get-FileHash -LiteralPath $path).Hash
+            continue
+        }
+        $sha = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
+        try {
+            $files = Get-ChildItem -LiteralPath $path -File -Force -Recurse | Sort-Object FullName
+            foreach ($file in $files) {
+                $name = [IO.Path]::GetRelativePath($path,$file.FullName)
+                $signature = if ($key -eq 'cache') { "$($file.Length)/$($file.LastWriteTimeUtc.Ticks)" }
+                             else { (Get-FileHash -LiteralPath $file.FullName).Hash }
+                $sha.AppendData([Text.Encoding]::UTF8.GetBytes("$name|${signature}`n"))
+            }
+            $state[$key] = [Convert]::ToHexString($sha.GetHashAndReset())
+        } finally { $sha.Dispose() }
+    }
+    return ($state | ConvertTo-Json -Compress)
+}
+
+function Invoke-StartupCheck($config,$binary) {
+    $trial = Join-Path $work ('smoke-' + [guid]::NewGuid().ToString('N'))
+    $runtime = Join-Path $trial 'runtime'
+    $data = Join-Path $trial 'data'
+    $cached = Join-Path $trial 'cache'
+    $title = Join-Path $data '7952987A'
+    $logRoot = Join-Path $work 'verification'
+    New-Item -ItemType Directory -Path $runtime,$cached,$title,$logRoot -Force | Out-Null
+    $stdout = Join-Path $trial 'stdout.log'
+    $stderr = Join-Path $trial 'stderr.log'
+    $process = $null
+    try {
+        Copy-Item -LiteralPath $binary -Destination (Join-Path $runtime 'vodka.exe')
+        foreach ($name in 'D3D12','dlss','streamline','mfg','fsr','SDL3.dll','RTX40MFG-UI.ini','RTX40MFG-UI-layout.ini') {
+            $source=Join-Path $install $name
+            if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $runtime -Recurse }
+        }
+        Copy-Item -LiteralPath (Join-Path $config.paths.dataDir '7952987A\settings.ini') -Destination $title
+        $bindings=Join-Path $data 'bindings.ini'
+        if ($config.paths.bindings -and (Test-Path -LiteralPath $config.paths.bindings)) {
+            Copy-Item -LiteralPath $config.paths.bindings -Destination $bindings
+        }
+        if (Test-Path -LiteralPath $config.paths.cacheDir) {
+            robocopy $config.paths.cacheDir $cached /E /XJ /COPY:DAT /R:0 /W:0 /MT:8 /NFL /NDL /NJH /NJS /NP
+            if ($LASTEXITCODE -ge 8) { throw '自检缓存副本复制失败。' }
+        }
+        $info = [Diagnostics.ProcessStartInfo]::new()
+        $info.FileName = Join-Path $runtime 'vodka.exe'
+        $info.WorkingDirectory = $runtime
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        foreach ($argument in @('run',(Join-Path $config.paths.gameDir 'game_scarlett_master.exe'),'--execute','--console',$config.launch.console)) {
+            $info.ArgumentList.Add([string]$argument)
+        }
+        foreach ($option in @(@('streamBudget','--stream-budget'),@('cardBudget','--card-budget'))) {
+            $value=$config.launch.($option[0])
+            if ($null -ne $value) { $info.ArgumentList.Add($option[1]); $info.ArgumentList.Add([string]$value) }
+        }
+        $info.ArgumentList.Add('--')
+        if ($config.launch.skipIntro) { $info.ArgumentList.Add('-skipToIIS') }
+        $vars = @{
+            LARP_GAME_DIR=$config.paths.gameDir; LARP_CACHE_DIR=$cached; LARP_DATA_DIR=$data
+            LARP_SHADER_REPLACE=$config.paths.shaderReplace; LARP_MNK_BINDINGS=$bindings
+            LARP_DLSS_PATH=(Join-Path $runtime 'dlss'); LARP_FSR_PATH=(Join-Path $runtime 'fsr')
+            LARP_STREAMLINE_DIR=(Join-Path $runtime 'streamline')
+            LARP_RESOLUTION=$config.launch.resolution; LARP_RT=$config.launch.rt
+            LARP_SUBRENDER_WORKERS=$config.launch.subrenderWorkers
+            LARP_LAZY_PIPELINES=[int]$config.launch.lazyPipelines
+            LARP_LOG='info'; NO_COLOR='1'
+        }
+        if ($config.launch.useMfgUnlocker) {
+            $vars.LARP_MFG_UNLOCKER=Join-Path $runtime 'mfg\MFGUnlocker.dll'
+        }
+        foreach ($key in $vars.Keys) { $info.Environment[$key]=[string]$vars[$key] }
+        Assert-GameStopped
+        $process = [Diagnostics.Process]::Start($info)
+        $outFile = [IO.File]::Open($stdout,'Create','Write','ReadWrite')
+        $errFile = [IO.File]::Open($stderr,'Create','Write','ReadWrite')
+        $pumpOut = $process.StandardOutput.BaseStream.CopyToAsync($outFile)
+        $pumpErr = $process.StandardError.BaseStream.CopyToAsync($errFile)
+        try {
+            $timer =[Diagnostics.Stopwatch]::StartNew()
+            $success=$false
+            do {
+                Start-Sleep -Seconds 2
+                if ($process.HasExited) { throw "启动自检退出 $($process.ExitCode)" }
+                $errFile.Flush()
+                $log = [IO.File]::ReadAllText($stderr)
+                if ($log -match 'panicked at|host GPU device removed|fatal error') { throw '自检日志出现致命错误。' }
+                $success = $log -match 'swap chain: presenting to a window' -and
+                    $log -match 'device placement: background worker on E cores' -and
+                    [regex]::Matches($log,'\b[0-9.]+ fps, [0-9.]+ ms/frame').Count -ge 2
+            } until ($success -or $timer.Elapsed.TotalSeconds -ge 100)
+            if (!$success) { throw '启动自检未在 100 秒内输出足够画面与线程日志。' }
+            Write-Host "实机启动自检通过（$([math]::Round($timer.Elapsed.TotalSeconds,1)) 秒内达到两个帧时间报告）。"
+        } finally {
+            if (!$process.HasExited) {
+                if (!$process.CloseMainWindow() -or !$process.WaitForExit(8000)) { $process.Kill(); $process.WaitForExit() }
+            }
+            try { $pumpOut.GetAwaiter().GetResult(); $pumpErr.GetAwaiter().GetResult() } finally {
+                $outFile.Dispose(); $errFile.Dispose()
+            }
+        }
+    } finally {
+        if ($process -and !$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        foreach($name in 'stdout.log','stderr.log') {
+            $source=Join-Path $trial $name
+            if (Test-Path -LiteralPath $source) {
+                Copy-Item -LiteralPath $source -Destination (Join-Path $logRoot ("$($Manifest.buildId)-$name"))
+            }
+        }
+        $resolved=(Resolve-Path -LiteralPath $trial).Path
+        if ($resolved.StartsWith($work+'\smoke-',[StringComparison]::OrdinalIgnoreCase) -and
+            (Split-Path -Parent $resolved) -eq $work) {
+            # This cache is a disposable validation copy created by this invocation.
+            Remove-Item -LiteralPath $resolved -Recurse -Force
+        }
+    }
+}
+
+$config = Get-Content -LiteralPath (Join-Path $install 'launcher-config.json') -Raw | ConvertFrom-Json
+Assert-GameStopped
+if ($Rollback) {
+    $saved = Get-Content -LiteralPath $latest -Raw | ConvertFrom-Json -AsHashtable
+    Close-IdleLaunchers
+    Install-Binaries $saved.backup.binaries
+    Write-Host "已校验并恢复上一版内核和中文启动器 $($saved.backup.directory)"
+    return
+}
+$paths = [ordered]@{
+    'vodka.exe' = [ordered]@{file=$Manifest.core;sha256=$Manifest.coreSha256}
+    'vodka-launcher-zh-CN.exe' = [ordered]@{file=$Manifest.launcher;sha256=$Manifest.launcherSha256}
+}
+foreach ($entry in $paths.Values) {
+    if ((Get-FileHash -LiteralPath $entry.file).Hash -ne $entry.sha256) { throw '新构建的文件校验失败。' }
+}
+$before = Get-PreservedState $config
+Invoke-StartupCheck $config $Manifest.core
+Close-IdleLaunchers
+if ((Get-PreservedState $config) -ne $before) { throw '自检期间用户文件发生变化，部署已中止。' }
+$backup = New-BinaryBackup
+Install-Binaries $paths
+try {
+    if ((Get-PreservedState $config) -ne $before) { throw '部署期间用户文件发生变化。' }
+} catch {
+    Install-Binaries $backup.binaries
+    throw
+}
+$deployment = [ordered]@{
+    backup=$backup; buildId=$Manifest.buildId; revision=$Manifest.revision
+    preservation=($before | ConvertFrom-Json)
+}
+$deployment | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $latest -Encoding utf8NoBOM
+Write-Host "已替换并校验两个 exe，个人配置、存档、mods 内容与缓存元数据检查一致。回滚备份 $($backup.directory)"
