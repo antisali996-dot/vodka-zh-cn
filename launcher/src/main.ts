@@ -75,44 +75,45 @@ import type {
   UpdateProgress,
   Values,
 } from './types'
+import { settingLabels, settingDescriptions } from './zh-cn'
 import './theme.css'
 import './style.css'
 import './shell.css'
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: 'Play', label: 'Play', icon: icons.play },
-  { id: 'Setup', label: 'PC Setup', icon: icons.setup },
-  { id: 'Settings', label: 'Settings', icon: icons.settings },
-  { id: 'Runtimes', label: 'Runtimes', icon: icons.runtimes },
-  { id: 'Console', label: 'Console', icon: icons.console },
+  { id: 'Play', label: '开始游戏', icon: icons.play },
+  { id: 'Setup', label: '电脑检查', icon: icons.setup },
+  { id: 'Settings', label: '设置', icon: icons.settings },
+  { id: 'Runtimes', label: '运行库', icon: icons.runtimes },
+  { id: 'Console', label: '日志', icon: icons.console },
 ]
 
 const TITLE_CASE: Values = {
-  default: 'Auto',
-  borderless: 'Borderless',
-  windowed: 'Windowed',
+  default: '自动',
+  borderless: '无边框',
+  windowed: '窗口',
   dlss: 'DLSS',
   fsr: 'FSR',
   rcas: 'RCAS',
   cas: 'CAS',
-  off: 'Off',
-  on: 'On',
-  boost: 'Boost',
-  hardware: 'Hardware',
-  native: 'Native / DLAA',
-  quality: 'Quality',
-  balanced: 'Balanced',
-  performance: 'Perf',
-  'ultra quality': 'Ultra Quality',
-  'ultra performance': 'Ultra Perf',
+  off: '关闭',
+  on: '开启',
+  boost: '增强',
+  hardware: '硬件',
+  native: '原生 / DLAA',
+  quality: '质量',
+  balanced: '平衡',
+  performance: '性能',
+  'ultra quality': '超高质量',
+  'ultra performance': '超高性能',
   '2x': '2×',
   '3x': '3×',
   '4x': '4×',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  ultra: 'Ultra',
-  full: 'Full',
+  low: '低',
+  medium: '中',
+  high: '高',
+  ultra: '极高',
+  full: '完整',
 }
 
 const MAX_LOG_LINES = 8000
@@ -231,7 +232,7 @@ function formatTimestamp(): string {
 }
 
 function compactGpuName(gpu: string | null | undefined): string {
-  if (!gpu) return hardware ? 'No GPU reported' : 'Detecting…'
+  if (!gpu) return hardware ? '未检测到显卡' : '正在检测…'
   return gpu
     .replace(/\bNVIDIA\s+GeForce\s+/i, '')
     .replace(/\bAMD\s+Radeon\s+/i, 'Radeon ')
@@ -304,11 +305,11 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   const gen = settingValue('frame_generator')
 
   if (key === 'upscaler_mode' || key === 'upscaler_sharpening') {
-    if (up === 'off') return { disabled: true, offHint: 'Only when Upscaler is enabled.' }
+    if (up === 'off') return { disabled: true, offHint: '开启超分辨率后可用。' }
   }
   if (key === 'dlssPreset' || key === 'ray_reconstruction' || key === 'dlssInt8') {
     if (up === 'off' || up === 'fsr') {
-      return { disabled: true, offHint: 'Only when Upscaler is set to DLSS or Auto.' }
+      return { disabled: true, offHint: '超分辨率设为 DLSS 或自动时可用。' }
     }
   }
   if (key === 'upscaler_sharpener') {
@@ -321,11 +322,11 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     }
   }
   if (key === 'frame_generator') {
-    if (fgOff) return { disabled: true, offHint: 'Turn on Frame Generation above to choose DLSS or FSR.' }
+    if (fgOff) return { disabled: true, offHint: '先开启帧生成，再选择 DLSS 或 FSR。' }
   }
   if (key === 'useMfgUnlocker') {
     if (fgOff) return { disabled: true, offHint: 'Turn on Frame Generation above to use MFG-Unlocker.' }
-    if (gen === 'fsr') return { disabled: true, offHint: 'Only used with DLSS Frame Generation.' }
+    if (gen === 'fsr') return { disabled: true, offHint: '仅用于 DLSS 帧生成。' }
   }
   return { disabled: false }
 }
@@ -348,7 +349,7 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
   const actions: NoticeAction[] = []
   if (missingFixes.length > 0) {
     actions.push({ label: `Apply missing fixes (${missingFixes.length})`, action: 'setup-apply-all', primary: true })
-    actions.push({ label: 'Open PC Setup', action: 'notice-open-setup' })
+    actions.push({ label: '打开电脑检查', action: 'notice-open-setup' })
   }
 
   if (isGpuReset || isVramOrOom) {
@@ -367,7 +368,7 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
       const names = missingFixes.map(c => c.title).join(', ')
       return {
         text: `${prefix}: ${missingFixes.length} PC Setup ${missingFixes.length === 1 ? 'fix is' : 'fixes are'} not applied yet (${names}). Apply them below and try again.`,
-        actions: [...actions, { label: 'Open Logs Folder', action: 'open-logs' }],
+        actions: [...actions, { label: '打开日志目录', action: 'open-logs' }],
       }
     }
 
@@ -392,13 +393,13 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
     return {
       text: `${prefix}: your PC Setup checks already pass. ${nextStep} If it keeps happening, share your logs from Open Logs Folder.`,
       actions: [
-        { label: 'Open Graphics Settings', action: 'notice-open-graphics', primary: true },
-        { label: 'Open Logs Folder', action: 'open-logs' },
+        { label: '打开画面设置', action: 'notice-open-graphics', primary: true },
+        { label: '打开日志目录', action: 'open-logs' },
       ],
     }
   }
 
-  actions.push({ label: 'Open Logs Folder', action: 'open-logs' })
+  actions.push({ label: '打开日志目录', action: 'open-logs' })
   return { text: raw, actions }
 }
 
@@ -435,13 +436,13 @@ function updateSyncPill(): void {
   if (!pill) return
   if (savingCount > 0) {
     pill.classList.add('is-busy')
-    pill.innerHTML = `<span class="dot live"></span><span>Saving…</span>`
+    pill.innerHTML = `<span class="dot live"></span><span>正在保存…</span>`
   } else if (saveFlashText) {
     pill.classList.remove('is-busy')
     pill.innerHTML = `<span class="dot ok"></span><span>${esc(saveFlashText)}</span>`
   } else {
     pill.classList.remove('is-busy')
-    pill.innerHTML = `<span class="dot ok"></span><span>Auto-saved</span>`
+    pill.innerHTML = `<span class="dot ok"></span><span>已自动保存</span>`
   }
   pill.classList.toggle('is-flash', savingCount === 0 && !!saveFlashText)
   pill.title = 'Changes save automatically'
@@ -598,32 +599,32 @@ function ingestLogMetrics(line: LogLine): void {
  * ============================================================================ */
 
 function getPageTitleHtml(): string {
-  if (tab === 'Setup') return 'PC <b>Setup</b>'
-  if (tab !== 'Play') return esc(tab)
-  if (process?.active && process.kind === 'play') return 'Playing <b>GTA VI</b>'
-  if (process?.active && process.kind === 'shaders') return 'Preparing <b>shaders</b>'
-  if (!ready) return 'Set up <b>VODKA</b>'
-  return 'Ready to <b>play</b>'
+  if (tab === 'Setup') return '<b>电脑检查</b>'
+  if (tab !== 'Play') return esc(TABS.find(item => item.id === tab)?.label ?? tab)
+  if (process?.active && process.kind === 'play') return '正在运行 <b>GTA VI</b>'
+  if (process?.active && process.kind === 'shaders') return '正在<b>预编译着色器</b>'
+  if (!ready) return '配置 <b>VODKA</b>'
+  return '准备<b>就绪</b>'
 }
 
 function getTopbarSubtitle(): string {
   switch (tab) {
     case 'Play':
       return ready
-        ? `VODKA v${boot?.appVersion ?? ''} · Quick settings save automatically and apply when the game starts.`
-        : 'Two steps: point VODKA at the game and at vodka.exe. Everything else is set up for you.'
+        ? `VODKA v${boot?.appVersion ?? ''} · 设置会自动保存，下次进游戏时生效。`
+        : '选择游戏目录和 vodka.exe，启动器会处理其余配置。'
     case 'Setup':
-      return 'Checks your PC for the usual causes of crashes and low FPS, and fixes them in one click.'
+      return '检查常见的闪退和低帧率原因，并提供一键修复。'
     case 'Settings':
-      return 'Synced with settings.ini and the launcher config. Changes save automatically and apply the next time the game starts.'
+      return '更改会自动保存。大部分选项在下次进游戏时生效。'
     case 'Runtimes': {
       const verified = packages.filter(p => p.status === 'Verified').length
       return runtimesChecked
-        ? `${verified} / ${packages.length} verified · SHA-256`
-        : 'Signed runtimes & MFG-Unlocker'
+        ? `${verified} / ${packages.length} 项已通过 SHA-256 校验`
+        : '运行库与 MFG-Unlocker'
     }
     case 'Console':
-      return `${logLines.length.toLocaleString()} lines captured`
+      return `${logLines.length.toLocaleString()} 行日志`
   }
 }
 
@@ -637,13 +638,13 @@ function updateTopbarLiveChip(): void {
       if (process.kind === 'play') {
         const elapsed = telemetry.startedAt ? formatDuration(Date.now() - telemetry.startedAt) : '00:00'
         const fpsPart = telemetry.fps != null ? ` · ${telemetry.fps.toFixed(0)} FPS` : ''
-        label.textContent = `Running ${elapsed}${fpsPart}`
+        label.textContent = `运行中 ${elapsed}${fpsPart}`
       } else if (process.kind === 'shaders') {
         const pct =
           process.done != null && process.total != null && process.total > 0
             ? ` ${Math.round((Math.min(process.done, process.total) / process.total) * 100)}%`
             : ''
-        label.textContent = `Shaders${pct}`
+        label.textContent = `着色器${pct}`
       } else {
         label.textContent = 'NV Profile…'
       }
@@ -702,39 +703,39 @@ function updateChrome(): void {
     statusDot.className = 'dot'
     if (stopping) {
       statusDot.classList.add('warn')
-      statusText.textContent = 'Stopping…'
+      statusText.textContent = '正在停止…'
     } else if (process?.active) {
       statusDot.classList.add('live')
       if (process.kind === 'play') {
         const elapsed = telemetry.startedAt ? formatDuration(Date.now() - telemetry.startedAt) : '00:00'
-        statusText.textContent = `Running · ${elapsed}`
+        statusText.textContent = `运行中 · ${elapsed}`
       } else if (process.kind === 'shaders') {
         const pct =
           process.done != null && process.total != null && process.total > 0
             ? ` · ${Math.round((Math.min(process.done, process.total) / process.total) * 100)}%`
             : ''
-        statusText.textContent = `Shaders${pct}`
+        statusText.textContent = `着色器${pct}`
       } else {
         statusText.textContent = 'NV Profile…'
       }
     } else if (starting) {
       statusDot.classList.add('live')
-      statusText.textContent = 'Starting…'
+      statusText.textContent = '正在启动…'
     } else if (updateInstalling) {
       statusDot.classList.add('live')
-      statusText.textContent = 'Updating…'
+      statusText.textContent = '正在更新…'
     } else if (runtimeBusy) {
       statusDot.classList.add('live')
-      statusText.textContent = 'Installing…'
+      statusText.textContent = '正在安装…'
     } else if (process?.failed) {
       statusDot.classList.add('danger')
-      statusText.textContent = 'Last run failed'
+      statusText.textContent = '上次运行失败'
     } else if (ready) {
       statusDot.classList.add('ok')
-      statusText.textContent = 'Ready to play'
+      statusText.textContent = '准备就绪'
     } else {
       statusDot.classList.add('warn')
-      statusText.textContent = 'Setup required'
+      statusText.textContent = '需要完成设置'
     }
   }
 
@@ -750,15 +751,15 @@ function updateChrome(): void {
     const isRunning = !!process?.active
     const label = isRunning
       ? stopping
-        ? process?.kind === 'play' ? 'Stopping…' : 'Canceling…'
-        : process?.kind === 'play' ? 'Stop' : 'Cancel'
+        ? process?.kind === 'play' ? '正在停止…' : '正在取消…'
+        : process?.kind === 'play' ? '停止游戏' : '取消'
       : starting
-        ? 'Starting…'
-        : 'Play'
+        ? '正在启动…'
+        : '开始游戏'
     quickLaunch.innerHTML = `${isRunning ? icons.stop : icons.play}<span>${label}</span>`
     quickLaunch.classList.toggle('is-running', isRunning)
     quickLaunch.disabled = stopping || starting || runtimeBusy || updateInstalling || (!isRunning && !ready)
-    quickLaunch.title = !isRunning && !ready ? 'Finish setup on the Play page first' : ''
+    quickLaunch.title = !isRunning && !ready ? '请先在开始游戏页完成设置' : ''
   }
 
   updateHeroButtons()
@@ -942,9 +943,9 @@ function updateShaderDrawer(): void {
 
   if (msgEl) {
     if (hasDeterminate) {
-      msgEl.textContent = `Translating shaders · ${done.toLocaleString()} / ${total.toLocaleString()}`
+      msgEl.textContent = `着色器编译进度 · ${done.toLocaleString()} / ${total.toLocaleString()}`
     } else if (!process.message || /^preparing shaders$/i.test(process.message.trim()) || /^starting/i.test(process.message.trim())) {
-      msgEl.textContent = 'Scanning game shader archives (~1–2 min on first pass)…'
+      msgEl.textContent = '正在扫描游戏着色器归档，首次扫描可能需要 1–2 分钟…'
     } else {
       msgEl.textContent = process.message
     }
@@ -979,30 +980,30 @@ function renderFirstRunSetup(): string {
         : ''
 
   return `
-    <section class="onboarding-card" aria-label="First-time setup">
+    <section class="onboarding-card" aria-label="首次设置">
       <ol class="setup-steps">
         <li class="setup-step ${step1Done ? 'done' : 'now'}">
           <span class="step-num">${step1Done ? icons.check : '1'}</span>
           <div class="step-copy">
-            <strong>Choose your game folder</strong>
+            <strong>选择游戏目录</strong>
             <small class="${pathStates.gameDir.state === 'error' ? 'bad' : ''}">${esc(
-              step1Done ? config.paths.gameDir : pathStates.gameDir.state === 'error' ? pathStates.gameDir.detail : 'Folder containing game_scarlett_master.exe',
+              step1Done ? config.paths.gameDir : pathStates.gameDir.state === 'error' ? pathStates.gameDir.detail : '请选择包含 game_scarlett_master.exe 的文件夹',
             )}</small>
           </div>
           <button type="button" class="btn ${step1Done ? 'sm' : 'primary sm'}" data-pick="gameDir">
-            ${icons.folder}<span>${step1Done ? 'Change' : 'Choose Folder'}</span>
+            ${icons.folder}<span>${step1Done ? '更换' : '选择文件夹'}</span>
           </button>
         </li>
         <li class="setup-step ${step2Done ? 'done' : step1Done ? 'now' : ''}">
           <span class="step-num">${step2Done ? icons.check : '2'}</span>
           <div class="step-copy">
-            <strong>Locate vodka.exe</strong>
+            <strong>找到 vodka.exe</strong>
             <small class="${pathStates.larpExe.state === 'error' ? 'bad' : ''}">${esc(
-              step2Done ? config.paths.larpExe : pathStates.larpExe.state === 'error' ? pathStates.larpExe.detail : 'Found automatically when placed beside the launcher',
+              step2Done ? config.paths.larpExe : pathStates.larpExe.state === 'error' ? pathStates.larpExe.detail : '和启动器放在同一个文件夹时会自动找到',
             )}</small>
           </div>
           <button type="button" class="btn ${step2Done ? 'sm' : step1Done ? 'primary sm' : 'sm'}" data-pick="larpExe">
-            ${icons.folder}<span>${step2Done ? 'Change' : 'Browse'}</span>
+            ${icons.folder}<span>${step2Done ? '更换' : '浏览'}</span>
           </button>
         </li>
       </ol>
@@ -1011,7 +1012,7 @@ function renderFirstRunSetup(): string {
           ? `<div class="setup-extra-issue">
               <span class="dot warn"></span>
               <span>${esc(extraIssue)}</span>
-              <button type="button" class="link-btn" data-jump-settings="game">Fix in Game &amp; Paths</button>
+              <button type="button" class="link-btn" data-jump-settings="game">前往路径设置</button>
             </div>`
           : ''
       }
@@ -1039,19 +1040,19 @@ function renderMfgBannerOnPlay(): string {
             <span class="mfg-inline-sub">${
               enabled
                 ? usingDlssFg
-                  ? 'Active · DLSS Frame Gen unlocked for RTX 20/30/40'
-                  : 'Ready · unlocks DLSS Frame Gen (2×–4×) on RTX 20/30/40'
-                : 'Installed but turned off'
+                  ? 'DLSS 帧生成已开启'
+                  : '可开启 DLSS 2× 至 4× 帧生成'
+                : '已安装，当前关闭'
             }</span>
           </span>
         </div>
         <div class="mfg-inline-actions">
           ${
             !usingDlssFg
-              ? `<button type="button" class="btn sm" data-action="apply-best-preset">Enable DLSS FG 2×</button>`
+              ? `<button type="button" class="btn sm" data-action="apply-best-preset">启用 DLSS 2× 帧生成</button>`
               : ''
           }
-          <label class="switch" title="Toggle built-in MFG-Unlocker">
+          <label class="switch" title="开关内置 MFG-Unlocker">
             <input type="checkbox" data-option="useMfgUnlocker"${enabled ? ' checked' : ''}>
             <span class="switch-track"></span>
           </label>
@@ -1064,13 +1065,13 @@ function renderMfgBannerOnPlay(): string {
       <div class="mfg-inline-info">
         <span class="dot warn"></span>
         <span>
-          <strong>Unlock Native DLSS Frame Generation</strong>
-          <span class="mfg-inline-sub">Install Streamline + built-in MFG-Unlocker (RTX 20/30/40) — much cleaner than FSR FG.</span>
+          <strong>启用原生 DLSS 帧生成</strong>
+          <span class="mfg-inline-sub">RTX 20、30、40 系列需安装 Streamline 和 MFG-Unlocker 才能开启此功能。</span>
         </span>
       </div>
       <div class="mfg-inline-actions">
         <button type="button" class="btn sm primary" data-action="install-dlss-fg">
-          ${icons.download}<span>Install &amp; Unlock</span>
+          ${icons.download}<span>安装并启用</span>
         </button>
       </div>
     </div>`
@@ -1094,29 +1095,29 @@ function renderQuickGraphicsInner(): string {
   return `
     <div class="quick-grid">
       ${row(
-        'Console profile',
-        'Which Xbox the game runs as. Series S asks less of the GPU.',
+        '主机预设',
+        'Series S 更省显存，Series X 画质更高。',
         renderSegmentedHtml('option', 'console', config.launch.console, [
           { value: 'series-s', label: 'Series S' },
           { value: 'series-x', label: 'Series X' },
         ]),
       )}
-      ${row('Resolution', 'Size of the game window.', renderResolutionSelectHtml('quick-resolution'))}
+      ${row('分辨率', '游戏的输出分辨率。', renderResolutionSelectHtml('quick-resolution'))}
       ${row(
-        'Upscaler',
-        'Draws at a lower resolution and upscales the picture.',
+        '超分辨率',
+        '用较低分辨率渲染，再用 DLSS 或 FSR 提升画面清晰度。',
         renderSegmentedHtml('setting', 'upscaler', up, segmentedTitleControls.upscaler) +
           renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
       )}
       ${row(
-        'Frame generation',
-        'Inserts generated frames between rendered ones.',
+        '帧生成',
+        '让画面看起来更流畅，2×、3×、4× 为插帧倍率。',
         renderSegmentedHtml('setting', 'frame_generation', fg, segmentedTitleControls.frame_generation) +
           renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, fgOff),
       )}
       ${row(
-        'FPS cap',
-        'Highest frame rate the game runs at.',
+        '帧率上限',
+        '游戏基础渲染帧率的上限。',
         renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate),
       )}
     </div>
@@ -1140,7 +1141,7 @@ function renderFactsBarInner(): string {
   const rtLabel = !runtimesChecked
     ? 'Checking runtimes…'
     : rtOk
-      ? `${verifiedCount}/${totalCount} runtimes verified`
+      ? `${verifiedCount}/${totalCount} 项运行库已校验`
       : `${totalCount - verifiedCount} runtime${totalCount - verifiedCount === 1 ? '' : 's'} missing`
 
   return `
@@ -1174,48 +1175,48 @@ function renderPlay(): string {
 
   return `
     <div class="play-stack">
-      <section class="live-panel" id="hero-telemetry" aria-label="Live game stats" hidden>
+      <section class="live-panel" id="hero-telemetry" aria-label="实时游戏数据" hidden>
         <div class="live-stat">
-          <span class="live-stat-label">Frame rate</span>
+          <span class="live-stat-label">帧率</span>
           <span class="live-stat-val" id="telemetry-fps">—</span>
         </div>
         <div class="live-stat">
-          <span class="live-stat-label">Frame time</span>
+          <span class="live-stat-label">帧时间</span>
           <span class="live-stat-val" id="telemetry-ms">—</span>
         </div>
         <div class="live-stat">
-          <span class="live-stat-label">Session</span>
+          <span class="live-stat-label">已运行</span>
           <span class="live-stat-val" id="telemetry-elapsed">00:00</span>
         </div>
       </section>
-        <div class="shader-drawer" id="shader-drawer" aria-label="Shader preparation" hidden>
+        <div class="shader-drawer" id="shader-drawer" aria-label="着色器预编译" hidden>
           <div class="shader-drawer-top">
             <div class="shader-drawer-title">
               <span class="dot live"></span>
-              <span>Preparing Shaders</span>
-              <span class="shader-drawer-msg" id="shader-msg">Starting…</span>
+              <span>正在预编译着色器</span>
+              <span class="shader-drawer-msg" id="shader-msg">正在启动…</span>
             </div>
             <div class="shader-drawer-right">
               <span class="shader-pct" id="shader-pct">…</span>
-              <button type="button" class="btn sm" id="shader-cancel" data-action="stop-process">Cancel</button>
+              <button type="button" class="btn sm" id="shader-cancel" data-action="stop-process">取消</button>
             </div>
           </div>
-          <div class="progress-track indeterminate" id="shader-track" role="progressbar" aria-label="Shader preparation progress">
+          <div class="progress-track indeterminate" id="shader-track" role="progressbar" aria-label="着色器预编译进度">
             <div class="progress-fill" id="shader-fill"></div>
           </div>
           <dl class="shader-counters">
-            <div class="shader-counter"><dt>Translated</dt><dd id="shader-c-translated">—</dd></div>
-            <div class="shader-counter"><dt>Cached</dt><dd id="shader-c-cached">—</dd></div>
-            <div class="shader-counter"><dt>Pipelines</dt><dd id="shader-c-pipelines">—</dd></div>
-            <div class="shader-counter"><dt>Elapsed</dt><dd id="shader-c-elapsed">00:00</dd></div>
+            <div class="shader-counter"><dt>已处理</dt><dd id="shader-c-translated">—</dd></div>
+            <div class="shader-counter"><dt>已缓存</dt><dd id="shader-c-cached">—</dd></div>
+            <div class="shader-counter"><dt>图形管线</dt><dd id="shader-c-pipelines">—</dd></div>
+            <div class="shader-counter"><dt>用时</dt><dd id="shader-c-elapsed">00:00</dd></div>
           </dl>
         </div>
 
-      <section class="quick-card" aria-label="Quick graphics settings">
+      <section class="quick-card" aria-label="快速画面设置">
         <div class="section-head">
-          <h2 class="section-title">Quick settings</h2>
+          <h2 class="section-title">快速设置</h2>
           <button type="button" class="link-btn" data-jump-settings="graphics">
-            <span>All settings</span>${icons.arrowRight}
+            <span>全部设置</span>${icons.arrowRight}
           </button>
         </div>
         <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
@@ -1257,9 +1258,9 @@ function renderTitleSettingRow(def: Definition): string {
       def.key,
       current,
       [
-        { value: 'default', label: 'Auto' },
-        { value: 'off', label: 'Off' },
-        { value: 'on', label: 'On' },
+        { value: 'default', label: '自动' },
+        { value: 'off', label: '关闭' },
+        { value: 'on', label: '开启' },
       ],
       dim.disabled,
     )
@@ -1296,7 +1297,7 @@ function renderTitleSettingRow(def: Definition): string {
       <div class="${cellClass}">
         <button type="button" class="btn sm icon-only ghost revert-btn"
           data-revert-kind="${isRes ? 'option' : 'setting'}" data-revert-key="${esc(def.key)}"
-          title="Reset ${esc(def.label)}" aria-label="Reset ${esc(def.label)}"${dim.disabled ? ' disabled' : ''}>${icons.revert}</button>
+          title="重置 ${esc(def.label)}" aria-label="重置 ${esc(def.label)}"${dim.disabled ? ' disabled' : ''}>${icons.revert}</button>
         ${controlHtml}
       </div>
     </div>`
@@ -1315,10 +1316,10 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
     const stack = dlssFgStackState()
     if (stack.checked) {
       if (stack.streamlineReady && stack.mfgReady) {
-        desc = 'MFG-Unlocker v1.7.3 verified — unlocks native DLSS Frame Gen (2×–4×) on RTX 20/30/40.'
+        desc = 'MFG-Unlocker v1.7.3 已通过校验，可以开启 DLSS 2× 至 4× 帧生成。'
       } else {
-        desc = 'Requires NVIDIA Streamline + MFG-Unlocker runtimes to unlock DLSS Frame Gen on RTX 20/30/40.'
-        extraAction = `<button type="button" class="btn sm primary" data-action="install-dlss-fg">${icons.download}<span>Install</span></button>`
+        desc = '请先到「运行库」安装 NVIDIA Streamline 和 MFG-Unlocker。'
+        extraAction = `<button type="button" class="btn sm primary" data-action="install-dlss-fg">${icons.download}<span>安装</span></button>`
       }
     }
   }
@@ -1343,7 +1344,7 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
           <input class="input" id="${id}" data-path="mfgUnlocker" spellcheck="false"
             value="${esc(strVal)}" placeholder="Auto · uses built-in mfg/MFGUnlocker.dll" title="${esc(strVal)}">
           ${strVal ? `<button type="button" class="btn sm icon-only ghost" data-clear-path="mfgUnlocker" title="Clear override" aria-label="Clear override">${icons.close}</button>` : ''}
-          <button type="button" class="btn sm" data-pick="mfgUnlocker">${icons.folder}<span>Browse</span></button>
+          <button type="button" class="btn sm" data-pick="mfgUnlocker">${icons.folder}<span>浏览</span></button>
         </div>
       </div>`
   }
@@ -1401,7 +1402,7 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
       <div class="${cellClass}">
         <button type="button" class="btn sm icon-only ghost revert-btn"
           data-revert-kind="option" data-revert-key="${esc(field.key)}"
-          title="Reset ${esc(field.label)}" aria-label="Reset ${esc(field.label)}"${dim.disabled ? ' disabled' : ''}>${icons.revert}</button>
+          title="重置 ${esc(field.label)}" aria-label="重置 ${esc(field.label)}"${dim.disabled ? ' disabled' : ''}>${icons.revert}</button>
         ${controlHtml}
       </div>
     </div>`
@@ -1434,7 +1435,7 @@ function renderPathSettingRow(key: keyof Paths): string {
         <input class="input" id="path-${field.key}" data-path="${field.key}" spellcheck="false"
           value="${esc(val)}" placeholder="${esc(field.help)}" title="${esc(val)}">
         ${clearBtn}
-        <button type="button" class="btn sm" data-pick="${field.key}">${icons.folder}<span>Browse</span></button>
+        <button type="button" class="btn sm" data-pick="${field.key}">${icons.folder}<span>浏览</span></button>
       </div>
     </div>`
 }
@@ -1457,11 +1458,11 @@ function renderUpscalingCallout(): string {
         <div class="callout-body">
           <span class="callout-icon">${icons.info}</span>
           <p class="callout-text">
-            <strong>Recommended Setup:</strong> Enable <strong>FSR Quality</strong> and <strong>FSR 2× Frame Generation</strong> for smooth 60+ FPS on AMD and Intel GPUs.
+            <strong>推荐配置</strong> Enable <strong>FSR 质量</strong> and <strong>FSR 2× 帧生成</strong> for smooth 60+ FPS on AMD and Intel GPUs.
           </p>
         </div>
         <div class="callout-actions">
-          <button type="button" class="btn sm primary" data-action="apply-best-preset">Apply FSR 2× Setup</button>
+          <button type="button" class="btn sm primary" data-action="apply-best-preset">应用 FSR 2× 配置</button>
         </div>
       </div>`
   }
@@ -1472,16 +1473,16 @@ function renderUpscalingCallout(): string {
       <div class="callout-body">
         <span class="callout-icon">${icons.spark}</span>
         <p class="callout-text">
-          <strong>Native DLSS Frame Gen (RTX 20/30/40/50):</strong> Built-in <strong>MFG-Unlocker v1.7.3</strong> unlocks NVIDIA Streamline DLSS Frame Generation (2×–4×) + Reflex with far cleaner image quality than FSR Frame Gen.
+          <strong>原生 DLSS 帧生成（RTX 20/30/40/50）</strong> Built-in <strong>MFG-Unlocker v1.7.3</strong> unlocks NVIDIA Streamline DLSS Frame Generation (2×–4×) + Reflex with far cleaner image quality than FSR Frame Gen.
         </p>
       </div>
       <div class="callout-actions">
         ${
           needsInstall
-            ? `<button type="button" class="btn sm primary" data-action="install-dlss-fg">${icons.download}<span>Install DLSS FG + MFG</span></button>`
+            ? `<button type="button" class="btn sm primary" data-action="install-dlss-fg">${icons.download}<span>安装 DLSS 帧生成与 MFG</span></button>`
             : ''
         }
-        <button type="button" class="btn sm ${needsInstall ? '' : 'primary'}" data-action="apply-best-preset">Apply Best RTX Setup</button>
+        <button type="button" class="btn sm ${needsInstall ? '' : 'primary'}" data-action="apply-best-preset">应用 RTX 推荐配置</button>
       </div>
     </div>`
 }
@@ -1731,12 +1732,12 @@ function renderAppearanceSection(): string {
 
   return `
     <div class="adv-section">
-      <h3 class="adv-section-title">Appearance &amp; Theme</h3>
+      <h3 class="adv-section-title">外观与主题</h3>
       <div class="flat-rows">
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-label-row">
-              <span class="setting-label">Interface size</span>
+              <span class="setting-label">界面缩放</span>
             </div>
             <p class="setting-desc">Auto grows the launcher with its window, so a maximized window on a big screen gets bigger text and controls.</p>
           </div>
@@ -1745,7 +1746,7 @@ function renderAppearanceSection(): string {
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-label-row">
-              <span class="setting-label">Color Theme</span>
+              <span class="setting-label">配色主题</span>
             </div>
             <p class="setting-desc">Applies to the VODKA launcher and all in-game overlays (F9 performance HUD, F10 menu, pipeline progress). Default: Ember.</p>
           </div>
@@ -1756,7 +1757,7 @@ function renderAppearanceSection(): string {
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-label-row">
-              <span class="setting-label">Palette Studio</span>
+              <span class="setting-label">配色编辑器</span>
             </div>
             <p class="setting-desc">Fine-tune individual background, surface, text, and accent colors for both launcher and overlays.</p>
           </div>
@@ -1776,11 +1777,11 @@ function renderAppearanceSection(): string {
 
 function renderKeybindsTab(): string {
   if (bindingsLoading && !bindingsState) {
-    return `<div class="empty-state">Loading bindings.ini…</div>`
+    return `<div class="empty-state">正在加载 bindings.ini…</div>`
   }
   if (!bindingsState) {
-    return `<div class="empty-state">${esc(bindingsError || 'Could not load bindings.ini.')}
-      <div style="margin-top:10px"><button type="button" class="btn sm" data-action="reload-bindings">${icons.refresh}<span>Retry</span></button></div>
+    return `<div class="empty-state">${esc(bindingsError || '无法加载 bindings.ini。')}
+      <div style="margin-top:10px"><button type="button" class="btn sm" data-action="reload-bindings">${icons.refresh}<span>重试</span></button></div>
     </div>`
   }
   const b = bindingsState
@@ -1797,9 +1798,9 @@ function renderKeybindsTab(): string {
             .map((token, idx) => {
               if (isCapturingHere && capturingBind?.index === idx) {
                 return `<span class="kb-capture-box">
-                  <span class="kb-capture-prompt">Press key / mouse…</span>
+                  <span class="kb-capture-prompt">按键盘或鼠标…</span>
                   <button type="button" class="btn sm ghost" data-kb-bind-esc="1" title="Bind Escape key">Esc</button>
-                  <button type="button" class="btn sm ghost" data-kb-cancel="1">Cancel</button>
+                  <button type="button" class="btn sm ghost" data-kb-cancel="1">取消</button>
                 </span>`
               }
               return `<span class="kb-pill">
@@ -1812,9 +1813,9 @@ function renderKeybindsTab(): string {
           const addCaptureHtml =
             isCapturingHere && capturingBind?.index === null
               ? `<span class="kb-capture-box">
-                  <span class="kb-capture-prompt">Press key / mouse…</span>
+                  <span class="kb-capture-prompt">按键盘或鼠标…</span>
                   <button type="button" class="btn sm ghost" data-kb-bind-esc="1" title="Bind Escape key">Esc</button>
-                  <button type="button" class="btn sm ghost" data-kb-cancel="1">Cancel</button>
+                  <button type="button" class="btn sm ghost" data-kb-cancel="1">取消</button>
                 </span>`
               : `<button type="button" class="kb-add-btn" data-kb-capture="${esc(action.key)}">${bound.length ? '+ Add' : '+ Bind'}</button>`
 
@@ -1863,28 +1864,28 @@ function renderKeybindsTab(): string {
         <span class="kb-toolbar-hint">Click any binding to rebind with keyboard, mouse buttons (LMB–MB5), or scroll wheel. Esc cancels capture.</span>
       </div>
       <button type="button" class="btn sm ghost" data-action="reload-bindings" title="Reload bindings.ini from disk">
-        ${icons.refresh}<span>Reload</span>
+        ${icons.refresh}<span>重新加载</span>
       </button>
     </div>
 
     <div class="callout">
       <div class="callout-body">
         <span class="callout-icon">${icons.info}</span>
-        <span class="callout-text"><strong>In-game preset: Classic.</strong> Make sure GTA VI's in-game controller scheme (<strong>Pause → Settings → Controls</strong>) is set to <strong>Classic</strong> so <strong>Shift</strong> sprints, <strong>Ctrl</strong> crouches, <strong>Space</strong> jumps, and PC key prompts match your bindings.</span>
+        <span class="callout-text"><strong>游戏内控制预设：经典。</strong> Make sure GTA VI's in-game controller scheme (<strong>暂停 → 设置 → 控制</strong>) is set to <strong>经典</strong> so <strong>Shift</strong> sprints, <strong>Ctrl</strong> crouches, <strong>Space</strong> jumps, and PC key prompts match your bindings.</span>
       </div>
     </div>
 
     <div class="adv-section">
-      <h3 class="adv-section-title">DualSense Controller</h3>
+      <h3 class="adv-section-title">DualSense 手柄</h3>
       <div class="flat-rows">${dualsenseFields.map(renderFieldByKey).join('')}</div>
     </div>
 
     <div class="adv-section">
-      <h3 class="adv-section-title">Mouse, Aim &amp; Sprint</h3>
+      <h3 class="adv-section-title">鼠标、瞄准与冲刺</h3>
       <div class="flat-rows">
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">Native 1:1 Mouse Aim</span></div>
+            <div class="setting-label-row"><span class="setting-label">原生 1:1 鼠标瞄准</span></div>
             <p class="setting-desc">Hooks the game camera for raw 1:1 mouse input without stick acceleration.</p>
           </div>
           <div class="setting-control-cell">
@@ -1912,7 +1913,7 @@ function renderKeybindsTab(): string {
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">Stick Look Sensitivity</span></div>
+            <div class="setting-label-row"><span class="setting-label">摇杆视角灵敏度</span></div>
             <p class="setting-desc">Fallback right-stick deflection per pixel when Native Aim is off or in weapon wheel (default 0.135).</p>
           </div>
           <div class="setting-control-cell">
@@ -1927,7 +1928,7 @@ function renderKeybindsTab(): string {
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">Invert Y-Axis</span></div>
+            <div class="setting-label-row"><span class="setting-label">反转 Y 轴</span></div>
             <p class="setting-desc">Swaps vertical up and down look direction for 1:1 mouse aim.</p>
           </div>
           <div class="setting-control-cell">
@@ -1940,7 +1941,7 @@ function renderKeybindsTab(): string {
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">Menu &amp; Map Mouse Cursor</span></div>
+            <div class="setting-label-row"><span class="setting-label">鼠标操作菜单和地图</span></div>
             <p class="setting-desc">Enables hover selection, left/right click, wheel scroll, and map dragging with the mouse.</p>
           </div>
           <div class="setting-control-cell">
@@ -1953,7 +1954,7 @@ function renderKeybindsTab(): string {
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">On-Screen Button Prompts</span></div>
+            <div class="setting-label-row"><span class="setting-label">屏幕按键提示</span></div>
             <p class="setting-desc">Shows PC keyboard key caps matching your bindings.ini, PlayStation symbols, or Xbox icons (applies on next launch).</p>
           </div>
           <div class="setting-control-cell">
@@ -1968,7 +1969,7 @@ function renderKeybindsTab(): string {
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">Native PC Actions</span></div>
+            <div class="setting-label-row"><span class="setting-label">原生 PC 操作</span></div>
             <p class="setting-desc">Hooks GTA VI's native control system for H headlights, G quick-throw, X shoulder swap, Ctrl dive, RMB drive-by aim, and 0 ms minigame detection.</p>
           </div>
           <div class="setting-control-cell">
@@ -1981,7 +1982,7 @@ function renderKeybindsTab(): string {
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">Scroll-Wheel Weapon Switch</span></div>
+            <div class="setting-label-row"><span class="setting-label">滚轮切换武器</span></div>
             <p class="setting-desc">Scroll wheel cycles weapons on foot and items inside the Weapon Wheel (Map zoom and Menus unaffected).</p>
           </div>
           <div class="setting-control-cell">
@@ -1994,7 +1995,7 @@ function renderKeybindsTab(): string {
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">Per-Seat Keyboard Driving &amp; Aircraft</span></div>
+            <div class="setting-label-row"><span class="setting-label">驾驶与乘坐时的键位</span></div>
             <p class="setting-desc">W/S gas &amp; brake, Space handbrake (cars) / boat jump (boats) / Auto Drive (Cinematic), Q/E aircraft yaw. F5 toggles off live.</p>
           </div>
           <div class="setting-control-cell">
@@ -2007,11 +2008,11 @@ function renderKeybindsTab(): string {
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">Vehicle Camera Auto-Center</span></div>
+            <div class="setting-label-row"><span class="setting-label">载具镜头自动回正</span></div>
             <p class="setting-desc">Auto holds the camera free for 1.5s after mouse motion (GTA V PC feel). F8 cycles live in-game.</p>
           </div>
           <div class="setting-control-cell">
-            <div class="segmented" role="radiogroup" aria-label="Vehicle Camera Auto-Center">${autoCenterOptions
+            <div class="segmented" role="radiogroup" aria-label="载具镜头自动回正">${autoCenterOptions
               .map(
                 opt =>
                   `<button type="button" class="seg-btn" data-kb-autocenter="${esc(opt.value)}" aria-pressed="${b.vehicleAutoCenter === opt.value}">${esc(opt.label)}</button>`,
@@ -2022,11 +2023,11 @@ function renderKeybindsTab(): string {
 
         <div class="setting-row">
           <div class="setting-info">
-            <div class="setting-label-row"><span class="setting-label">Sprint Mode</span></div>
+            <div class="setting-label-row"><span class="setting-label">冲刺模式</span></div>
             <p class="setting-desc">Only used if you bind an extra Auto-Sprint key (Shift already sprints on Classic via A).</p>
           </div>
           <div class="setting-control-cell">
-            <div class="segmented" role="radiogroup" aria-label="Sprint Mode">${sprintModeOptions
+            <div class="segmented" role="radiogroup" aria-label="冲刺模式">${sprintModeOptions
               .map(
                 opt =>
                   `<button type="button" class="seg-btn" data-kb-sprint="${esc(opt.value)}" aria-pressed="${b.sprintMode === opt.value}">${esc(opt.label)}</button>`,
@@ -2060,7 +2061,7 @@ function drawSettingsTabContent(): void {
     host.innerHTML = `
       <div class="flat-rows">${graphicsTabFields.map(renderFieldByKey).join('')}</div>
       <div class="adv-section">
-        <h3 class="adv-section-title">Post-Processing &amp; Screen Effects</h3>
+        <h3 class="adv-section-title">后处理与画面特效</h3>
         <div class="flat-rows">${postfxFields.map(renderFieldByKey).join('')}</div>
       </div>`
     return
@@ -2089,18 +2090,18 @@ function drawSettingsTabContent(): void {
       </div>
       ${renderAppearanceSection()}
       <div class="adv-section">
-        <h3 class="adv-section-title">Paths &amp; Driver Profile</h3>
+        <h3 class="adv-section-title">路径与驱动配置</h3>
         <div class="flat-rows">
           ${gameTabPathKeys.map(renderPathSettingRow).join('')}
           <div class="setting-row">
             <div class="setting-info">
               <div class="setting-label-row">
-                <span class="setting-label">NVIDIA Driver Shader Profile</span>
+                <span class="setting-label">NVIDIA 驱动着色器配置</span>
               </div>
               <p class="setting-desc">Applies NVIDIA driver profile tweaks via <code>vodka nvprofile</code> (may ask for admin rights).</p>
             </div>
             <div class="setting-control-cell">
-              <button type="button" class="btn sm" data-process="profile">${icons.spark}<span>Apply NV Profile</span></button>
+              <button type="button" class="btn sm" data-process="profile">${icons.spark}<span>应用 NVIDIA 配置</span></button>
             </div>
           </div>
         </div>
@@ -2157,14 +2158,14 @@ function drawSettingsTabContent(): void {
   if (engineHtml) {
     sections += `
       <div class="adv-section">
-        <h3 class="adv-section-title">Engine &amp; Performance Tuning</h3>
+        <h3 class="adv-section-title">引擎与性能调校</h3>
         <div class="flat-rows">${engineHtml}</div>
       </div>`
   }
   if (overridesHtml) {
     sections += `
       <div class="adv-section">
-        <h3 class="adv-section-title">Overrides &amp; Entitlements</h3>
+        <h3 class="adv-section-title">覆盖选项与版本内容</h3>
         <div class="flat-rows">${overridesHtml}</div>
       </div>`
   }
@@ -2174,7 +2175,7 @@ function drawSettingsTabContent(): void {
       <details class="card adv-disclosure" id="advanced-disclosure"${isOpen ? ' open' : ''}>
         <summary>
           <span class="card-head-left">
-            <span class="card-title">Untested Title Graphics</span>
+            <span class="card-title">未经测试的游戏画质选项</span>
             <span class="card-subtitle">${untestedCount} raw engine settings · host effect untested</span>
           </span>
           <span class="chevron">${icons.chevron}</span>
@@ -2192,7 +2193,7 @@ function drawSettingsTabContent(): void {
         <button type="button" class="search-clear" id="search-clear" data-action="clear-search" aria-label="Clear search"${search ? '' : ' hidden'}>${icons.close}</button>
       </div>
       <button type="button" class="btn sm ghost" data-action="reload-settings" title="Reload settings.ini from disk">
-        ${icons.refresh}<span>Reload INI</span>
+        ${icons.refresh}<span>重新读取 INI</span>
       </button>
     </div>
     ${sections || `<div class="empty-state">No advanced settings match “${esc(search.trim())}”.</div>`}`
@@ -2210,9 +2211,9 @@ function renderSettings(): string {
             .join('')}
         </div>
         <div class="settings-header-right">
-          <span class="sync-pill" id="settings-sync-pill"><span class="dot ok"></span><span>Auto-saved</span></span>
+          <span class="sync-pill" id="settings-sync-pill"><span class="dot ok"></span><span>已自动保存</span></span>
           <button type="button" class="link-btn quiet" id="reset-tab-btn" data-action="reset-tab">
-            ${icons.revert}<span>Reset tab</span>
+            ${icons.revert}<span>重置此页</span>
           </button>
         </div>
       </div>
@@ -2271,10 +2272,10 @@ function runtimeFolderFor(pkg: Package): string {
 }
 
 function renderRuntimeBadgeHtml(status: string): string {
-  if (status === 'Verified') return `${icons.shieldCheck}<span>SHA-256 Verified</span>`
-  if (status === 'Downloading') return `<span class="dot live"></span><span>Downloading</span>`
-  if (status === 'Installed') return `<span class="dot warn"></span><span>Hash Mismatch</span>`
-  return `<span class="dot hollow"></span><span>Missing</span>`
+  if (status === 'Verified') return `${icons.shieldCheck}<span>校验通过</span>`
+  if (status === 'Downloading') return `<span class="dot live"></span><span>正在下载</span>`
+  if (status === 'Installed') return `<span class="dot warn"></span><span>校验失败</span>`
+  return `<span class="dot hollow"></span><span>未安装</span>`
 }
 
 function renderRuntimes(): string {
@@ -2288,7 +2289,7 @@ function renderRuntimes(): string {
         .map(pkg => {
           const isDownloading = runtimeBusy && runtimeProgress?.id === pkg.id
           const status = isDownloading ? 'Downloading' : pkg.status
-          const installLabel = pkg.status === 'Installed' ? 'Repair' : 'Install'
+          const installLabel = pkg.status === 'Installed' ? '修复' : '安装'
           const highlight = runtimeHighlights[pkg.id]
           const folderDisp = pkg.folder ? `${pkg.folder}\\` : '.\\'
           const dotCls =
@@ -2299,8 +2300,8 @@ function renderRuntimes(): string {
                 : status === 'Installed'
                   ? 'warn'
                   : 'hollow'
-          const missingNote = pkg.missing.length ? `Missing: ${pkg.missing.join(', ')}` : ''
-          const mismatchNote = pkg.mismatched.length ? `SHA-256 differs: ${pkg.mismatched.join(', ')}` : ''
+          const missingNote = pkg.missing.length ? `缺少文件：${pkg.missing.join(', ')}` : ''
+          const mismatchNote = pkg.mismatched.length ? `校验未通过的文件：${pkg.mismatched.join(', ')}` : ''
 
           return `
             <article class="runtime-row">
@@ -2322,11 +2323,11 @@ function renderRuntimes(): string {
                     ? `<button type="button" class="btn sm primary" data-runtime="${esc(pkg.id)}" data-unavailable="${!config.paths.larpExe}">${icons.download}<span>${installLabel}</span></button>`
                     : ''
                 }
-                <button type="button" class="btn sm" data-runtime="import" data-package="${esc(pkg.id)}" data-unavailable="${!config.paths.larpExe}" title="Import local verified files">
-                  ${icons.upload}<span>Import</span>
+                <button type="button" class="btn sm" data-runtime="import" data-package="${esc(pkg.id)}" data-unavailable="${!config.paths.larpExe}" title="校验并导入本地文件">
+                  ${icons.upload}<span>导入</span>
                 </button>
-                <button type="button" class="btn sm ghost" data-open-runtime-folder="${esc(pkg.id)}" ${!root ? 'disabled' : ''} title="Open ${esc(runtimeFolderFor(pkg) || 'runtime folder')}">
-                  ${icons.folder}<span>Folder</span>
+                <button type="button" class="btn sm ghost" data-open-runtime-folder="${esc(pkg.id)}" ${!root ? 'disabled' : ''} title="打开 ${esc(runtimeFolderFor(pkg) || 'runtime folder')}">
+                  ${icons.folder}<span>文件夹</span>
                 </button>
               </div>
               <div class="runtime-progress-slot" id="progress-${esc(pkg.id)}" hidden>
@@ -2341,33 +2342,33 @@ function renderRuntimes(): string {
             </article>`
         })
         .join('')
-    : `<div class="empty-state">${runtimeLoading ? 'Verifying local runtime SHA-256 digests…' : 'Configure vodka.exe first to inspect runtimes.'}</div>`
+    : `<div class="empty-state">${runtimeLoading ? '正在校验已安装的运行库…' : '请先选择 vodka.exe，再检查运行库。'}</div>`
 
   return `
     <div class="runtimes-stack">
       <section class="runtimes-header-bar">
         <div class="runtimes-summary">
           <div class="runtimes-summary-top">
-            <span class="card-title">Verified Runtimes &amp; MFG-Unlocker</span>
+            <span class="card-title">已校验的运行库与 MFG-Unlocker</span>
             <span class="readiness-pill">
               <span class="dot ${verifiedCount === packages.length && packages.length > 0 ? 'ok' : 'warn'}"></span>
-              <span>${verifiedCount}/${packages.length || 8} Verified</span>
+              <span>${verifiedCount}/${packages.length || 8} 项已通过校验</span>
             </span>
           </div>
           <div class="runtimes-dir">
-            <span class="runtimes-dir-text" title="${esc(root || 'Not configured')}">${esc(root || 'Configure vodka.exe to set runtime directory')}</span>
-            ${root ? `<button type="button" class="btn sm icon-only ghost" data-action="copy-runtime-dir" title="Copy runtime folder path" aria-label="Copy runtime folder path">${icons.copy}</button>` : ''}
+            <span class="runtimes-dir-text" title="${esc(root || 'Not configured')}">${esc(root || '选择 vodka.exe 后会显示运行库目录')}</span>
+            ${root ? `<button type="button" class="btn sm icon-only ghost" data-action="copy-runtime-dir" title="复制运行库目录" aria-label="复制运行库目录">${icons.copy}</button>` : ''}
           </div>
         </div>
         <div class="runtimes-top-actions">
           <button type="button" class="btn sm" data-action="refresh-runtimes"${runtimeLoading ? ' disabled' : ''}>
-            ${icons.refresh}<span>Recheck</span>
+            ${icons.refresh}<span>重新检查</span>
           </button>
           <button type="button" class="btn sm" data-open-runtime-folder="" ${!root ? 'disabled' : ''}>
-            ${icons.folder}<span>Open Folder</span>
+            ${icons.folder}<span>打开文件夹</span>
           </button>
           <button type="button" class="btn primary" data-runtime="all" data-unavailable="${!canInstallAll}">
-            ${icons.download}<span>${missingCount > 0 ? `Install All Missing (${missingCount})` : 'All Runtimes Verified'}</span>
+            ${icons.download}<span>${missingCount > 0 ? `安装缺少的运行库（${missingCount} 项）` : '运行库已齐全'}</span>
           </button>
         </div>
       </section>
@@ -2487,27 +2488,27 @@ function renderConsole(): string {
       <div class="console-toolbar">
         <div class="pill-bar" role="group" aria-label="Console output filter">
           <button type="button" class="filter-pill" data-log-filter="all" aria-pressed="${logFilter === 'all'}">
-            <span>All</span><span class="filter-pill-count" id="log-count-all">${counts.all}</span>
+            <span>全部</span><span class="filter-pill-count" id="log-count-all">${counts.all}</span>
           </button>
           <button type="button" class="filter-pill" data-log-filter="game" aria-pressed="${logFilter === 'game'}">
-            <span>Game</span><span class="filter-pill-count" id="log-count-game">${counts.game}</span>
+            <span>游戏</span><span class="filter-pill-count" id="log-count-game">${counts.game}</span>
           </button>
           <button type="button" class="filter-pill" data-log-filter="shaders" aria-pressed="${logFilter === 'shaders'}">
-            <span>Shaders</span><span class="filter-pill-count" id="log-count-shaders">${counts.shaders}</span>
+            <span>着色器</span><span class="filter-pill-count" id="log-count-shaders">${counts.shaders}</span>
           </button>
         </div>
         <div class="console-actions">
           <button type="button" class="filter-pill" id="toggle-autoscroll" data-action="toggle-autoscroll" aria-pressed="${autoScroll}">
-            <span>Auto-scroll</span>
+            <span>自动滚动</span>
           </button>
-          <button type="button" class="btn sm" id="copy-logs-btn" data-action="copy-logs">${icons.copy}<span>Copy</span></button>
-          <button type="button" class="btn sm" data-action="clear-logs">Clear</button>
-          <button type="button" class="btn sm" data-action="open-logs">${icons.folder}<span>Open Logs Folder</span></button>
+          <button type="button" class="btn sm" id="copy-logs-btn" data-action="copy-logs">${icons.copy}<span>复制</span></button>
+          <button type="button" class="btn sm" data-action="clear-logs">清空</button>
+          <button type="button" class="btn sm" data-action="open-logs">${icons.folder}<span>打开日志目录</span></button>
         </div>
       </div>
       <div class="console-surface">
         <div class="console-output" id="log-console" role="log" aria-label="Process output" tabindex="0"></div>
-        <button type="button" class="btn sm primary jump-latest" id="jump-latest" data-action="jump-latest" hidden>Jump to latest</button>
+        <button type="button" class="btn sm primary jump-latest" id="jump-latest" data-action="jump-latest" hidden>跳到最新</button>
       </div>
     </div>`
 }
@@ -2624,23 +2625,23 @@ function drawPaletteDrawer(): void {
 
   body.innerHTML = `
     <div>
-      <div class="drawer-section-label">Color Presets</div>
+      <div class="drawer-section-label">配色预设</div>
       <div class="preset-list">${presetsHtml}</div>
     </div>
     <div>
-      <div class="drawer-section-label">Quick Swatches</div>
+      <div class="drawer-section-label">快速配色</div>
       <div class="swatch-grid">${coreHtml}</div>
     </div>
     <details class="tokens-disclosure" id="palette-tokens-disclosure"${tokensOpen ? ' open' : ''}>
       <summary>
-        <span>All 14 CSS Tokens</span>
+        <span>全部 14 项 CSS 颜色变量</span>
         <span class="chevron">${icons.chevron}</span>
       </summary>
       <div class="token-list">${allTokensHtml}</div>
     </details>`
 
   if (resetBtn) {
-    resetBtn.textContent = custom ? 'Reset Overrides' : 'Reset Default'
+    resetBtn.textContent = custom ? '重置自定义项' : '恢复默认'
     resetBtn.disabled = !custom && activePreset === 'ember'
   }
 }
@@ -2684,7 +2685,7 @@ function applyTokenColorChange(tokenKey: string, hexValue: string, fromCoreAccen
   }
   const resetBtn = el<HTMLButtonElement>('palette-reset-btn')
   if (resetBtn) {
-    resetBtn.textContent = custom ? 'Reset Overrides' : 'Reset Default'
+    resetBtn.textContent = custom ? '重置自定义项' : '恢复默认'
     resetBtn.disabled = !custom && activePreset === 'ember'
   }
 
@@ -2969,7 +2970,7 @@ async function runRuntimeAction(act: string, id?: string): Promise<void> {
   let files: string[] = []
   if (act === 'import') {
     const selection = await open({
-      title: 'Import runtime files',
+      title: '导入运行库文件',
       multiple: true,
       filters: [{ name: 'Runtime files', extensions: ['dll', 'zip', 'nupkg', 'txt'] }],
     })
@@ -3246,7 +3247,7 @@ async function applySetupFix(id: string): Promise<boolean> {
           await flushSettingWrites('Recommended settings')
         }
       }
-      setupResults[id] = 'Recommended settings applied.'
+      setupResults[id] = '已采用推荐设置。'
     } else if (id === 'gpu') {
       await invoke<void>('open_link', { name: 'larpcity-releases' })
     } else if (id === 'driver') {
@@ -3269,15 +3270,15 @@ async function applyAllSetupFixes(): Promise<void> {
   for (const check of fixable) await applySetupFix(check.id)
   await refreshSetup()
   const reboot = fixable.some(c => c.reboot)
-  setNotice(reboot ? 'Recommended fixes applied. Restart Windows so the pagefile / GPU scheduling changes take effect.' : 'Recommended fixes applied.')
+  setNotice(reboot ? '已应用建议。重启 Windows 后，虚拟内存和 GPU 调度设置才会生效。' : '已应用建议。')
 }
 
 function renderSetupRow(check: SetupCheck): string {
   const dot = check.status === 'ok' ? 'ok' : check.status === 'info' ? 'hollow' : 'warn'
-  const label = check.status === 'ok' ? 'OK' : check.status === 'bad' ? 'Fix needed' : check.status === 'warn' ? 'Recommended' : 'Info'
+  const label = check.status === 'ok' ? '正常' : check.status === 'bad' ? '需要处理' : check.status === 'warn' ? '建议调整' : '提示'
   const busy = setupBusy === check.id
   const result = setupResults[check.id]
-  const flags = [check.admin ? 'asks for admin' : '', check.reboot ? 'needs a restart' : ''].filter(Boolean).join(' · ')
+  const flags = [check.admin ? '需要管理员权限' : '', check.reboot ? '需重启 Windows' : ''].filter(Boolean).join(' · ')
   return `
     <article class="runtime-row setup-row" data-status="${esc(check.status)}">
       <div class="runtime-info">
@@ -3293,7 +3294,7 @@ function renderSetupRow(check: SetupCheck): string {
         ${
           check.fix
             ? `<button type="button" class="btn sm ${check.status === 'bad' ? 'primary' : ''}" data-action="setup-fix" data-fix="${esc(check.id)}"${busy || setupBusy ? ' disabled' : ''} title="${esc(flags)}">
-                ${busy ? icons.refresh : icons.check}<span>${esc(busy ? 'Applying…' : check.fix)}</span>
+                ${busy ? icons.refresh : icons.check}<span>${esc(busy ? '正在应用…' : check.fix)}</span>
               </button>`
             : ''
         }
@@ -3308,37 +3309,37 @@ function renderSaves(): string {
   const rows = list.length
     ? list
         .map(src => {
-          const when = src.newest ? new Date(src.newest * 1000).toLocaleString() : 'unknown date'
+          const when = src.newest ? new Date(src.newest * 1000).toLocaleString() : '日期未知'
           return `
             <article class="runtime-row">
               <div class="runtime-info">
                 <div class="runtime-title-line">
                   <span class="dot ok"></span>
                   <h2 class="runtime-title">${esc(src.label)}</h2>
-                  <span class="runtime-tag">${src.slots} save${src.slots === 1 ? '' : 's'}</span>
+                  <span class="runtime-tag">${src.slots} 个存档</span>
                 </div>
-                <p class="runtime-detail">${esc(src.dataDir)} · newest ${esc(when)}</p>
+                <p class="runtime-detail">${esc(src.dataDir)} · 最近存档 ${esc(when)}</p>
                 ${setupResults['saves:' + src.dataDir] ? `<p class="runtime-files-note">${esc(setupResults['saves:' + src.dataDir])}</p>` : ''}
               </div>
               <div class="runtime-actions">
                 <button type="button" class="btn sm primary" data-action="saves-import" data-source="${esc(src.dataDir)}"${setupBusy ? ' disabled' : ''}>
-                  ${icons.download}<span>Import saves</span>
+                  ${icons.download}<span>导入存档</span>
                 </button>
               </div>
             </article>`
         })
         .join('')
-    : `<div class="empty-state">${saveSources === null ? 'Looking for LarpCity saves…' : 'No LarpCity saves found automatically. Pick the LarpCity folder (the one with larp.exe or its data folder).'}</div>`
+    : `<div class="empty-state">${saveSources === null ? '正在查找 LarpCity 存档…' : '没有找到存档。请选择 LarpCity 的安装目录，或它的 data 文件夹。'}</div>`
   return `
     <section class="runtimes-header-bar">
       <div class="runtimes-summary">
         <div class="runtimes-summary-top">
-          <span class="card-title">Coming from LarpCity?</span>
+          <span class="card-title">迁移 LarpCity 存档</span>
         </div>
-        <div class="runtimes-dir"><span class="runtimes-dir-text">Bring your story saves over. Your current VODKA saves are backed up first, never deleted.</span></div>
+        <div class="runtimes-dir"><span class="runtimes-dir-text">可迁移剧情存档。导入前会备份现有 VODKA 存档。</span></div>
       </div>
       <div class="runtimes-top-actions">
-        <button type="button" class="btn sm" data-action="saves-browse">${icons.folder}<span>Pick folder</span></button>
+        <button type="button" class="btn sm" data-action="saves-browse">${icons.folder}<span>选择目录</span></button>
       </div>
     </section>
     <section class="card" aria-label="LarpCity saves">${rows}</section>`
@@ -3350,24 +3351,24 @@ function renderSetup(): string {
   const needsAdmin = fixable.some(c => c.admin)
   const list = setupChecks.length
     ? setupChecks.map(renderSetupRow).join('')
-    : `<div class="empty-state">${setupLoading ? 'Checking your PC…' : 'Press Recheck to check your PC.'}</div>`
+    : `<div class="empty-state">${setupLoading ? '正在检查电脑配置…' : '点击「重新检查」查看建议。'}</div>`
   return `
     <div class="runtimes-stack">
       <section class="runtimes-header-bar">
         <div class="runtimes-summary">
           <div class="runtimes-summary-top">
-            <span class="card-title">PC Setup</span>
+            <span class="card-title">电脑检查</span>
             <span class="readiness-pill">
               <span class="dot ${problems.length ? 'warn' : setupChecks.length ? 'ok' : 'hollow'}"></span>
-              <span>${setupLoading ? 'Checking…' : problems.length ? `${problems.length} to look at` : setupChecks.length ? 'All good' : 'Not checked'}</span>
+              <span>${setupLoading ? 'Checking…' : problems.length ? `有 ${problems.length} 项建议` : setupChecks.length ? '检查通过' : '尚未检查'}</span>
             </span>
           </div>
-          <div class="runtimes-dir"><span class="runtimes-dir-text">${needsAdmin ? 'Some fixes ask for administrator approval once. ' : ''}Nothing changes until you press a button.</span></div>
+          <div class="runtimes-dir"><span class="runtimes-dir-text">${needsAdmin ? '部分调整需要管理员权限。 ' : ''}点击相应按钮后才会应用调整。</span></div>
         </div>
         <div class="runtimes-top-actions">
-          <button type="button" class="btn sm" data-action="setup-recheck"${setupLoading ? ' disabled' : ''}>${icons.refresh}<span>Recheck</span></button>
+          <button type="button" class="btn sm" data-action="setup-recheck"${setupLoading ? ' disabled' : ''}>${icons.refresh}<span>重新检查</span></button>
           <button type="button" class="btn primary" data-action="setup-apply-all"${!fixable.length || setupBusy || setupLoading ? ' disabled' : ''}>
-            ${icons.check}<span>${fixable.length ? `Apply all recommended (${fixable.length})` : 'Nothing to fix'}</span>
+            ${icons.check}<span>${fixable.length ? `一键修复（${fixable.length} 项）` : '无需修复'}</span>
           </button>
         </div>
       </section>
@@ -3449,7 +3450,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await navigator.clipboard.writeText(css)
       if (triggerBtn) {
         const prev = triggerBtn.innerHTML
-        triggerBtn.innerHTML = `${icons.check}<span>Copied</span>`
+        triggerBtn.innerHTML = `${icons.check}<span>已复制</span>`
         window.clearTimeout(copyFeedbackTimer)
         copyFeedbackTimer = window.setTimeout(() => {
           triggerBtn.innerHTML = prev
@@ -3526,7 +3527,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await navigator.clipboard.writeText(visible.map(formatPlainLog).join(''))
       if (triggerBtn) {
         const prev = triggerBtn.innerHTML
-        triggerBtn.innerHTML = `${icons.check}<span>Copied</span>`
+        triggerBtn.innerHTML = `${icons.check}<span>已复制</span>`
         window.setTimeout(() => {
           triggerBtn.innerHTML = prev
         }, 1400)
@@ -3561,7 +3562,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       await applyAllSetupFixes()
       break
     case 'saves-browse': {
-      const chosen = await open({ title: 'Select your LarpCity folder', directory: true, multiple: false })
+      const chosen = await open({ title: '选择你的 LarpCity 目录', directory: true, multiple: false })
       if (typeof chosen === 'string') {
         savesExtra = chosen
         await refreshSetup()
@@ -3609,14 +3610,14 @@ function drawUpdateUi(): void {
     railBtn.disabled = updateChecking || updateInstalling
     railBtn.classList.toggle('has-update', Boolean(updateInfo?.updateAvailable))
     if (updateInstalling) {
-      railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">Updating…</span>`
+      railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">正在更新…</span>`
     } else if (updateChecking) {
-      railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">Checking…</span>`
+      railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">正在检查…</span>`
     } else if (updateInfo?.updateAvailable) {
       railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">Update v${esc(updateInfo.latestVersion)}</span>`
       railBtn.title = `VODKA v${updateInfo.latestVersion} is available — click to install`
     } else {
-      railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">Check updates</span>`
+      railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">检查更新</span>`
       railBtn.title = `VODKA v${version} — check for updates (GitHub, mirror git.gtahub.st)`
     }
   }
@@ -3661,9 +3662,9 @@ function drawUpdateUi(): void {
           <small>Installed v${esc(updateInfo.currentVersion)}${esc(sizeText)} · Verified with SHA-256 from ${esc(updateInfo.source ?? 'GitHub')}</small>
         </div>
         <div class="update-banner-actions">
-          <button type="button" class="btn sm ghost" data-action="dismiss-update">Later</button>
+          <button type="button" class="btn sm ghost" data-action="dismiss-update">稍后</button>
           <button type="button" class="btn sm primary" data-action="install-update"${busy ? ' disabled' : ''}>
-            <span>Update &amp; Restart</span>
+            <span>更新并重启</span>
           </button>
         </div>
       </div>`
@@ -4086,7 +4087,7 @@ function wireEvents(): void {
     updateShaderDrawer()
     const statusText = el('rail-status-text')
     if (statusText && process.kind === 'play') {
-      statusText.textContent = `Running · ${formatDuration(Date.now() - telemetry.startedAt)}`
+      statusText.textContent = `运行中 · ${formatDuration(Date.now() - telemetry.startedAt)}`
     }
   }, 1000)
 }
@@ -4154,7 +4155,7 @@ async function applyUiScale(): Promise<void> {
 
 function renderUiScaleControl(): string {
   const current = readUiScale()
-  return `<div class="segmented" role="radiogroup" aria-label="Interface size">${UI_SCALE_CHOICES.map(
+  return `<div class="segmented" role="radiogroup" aria-label="界面缩放">${UI_SCALE_CHOICES.map(
     ([value, label]) =>
       `<button type="button" class="seg-btn" data-ui-scale="${value}" aria-pressed="${value === current}">${label}</button>`,
   ).join('')}</div>`
@@ -4183,7 +4184,7 @@ function mountShell(): void {
         <div class="win-controls" aria-label="Window controls">
           <button type="button" class="win-btn" data-action="win-min" title="Minimize" aria-label="Minimize window">${icons.winMin}</button>
           <button type="button" class="win-btn" id="win-max-btn" data-action="win-max" title="Maximize" aria-label="Maximize window">${icons.winMax}</button>
-          <button type="button" class="win-btn close" data-action="win-close" title="Close" aria-label="Close window">${icons.winClose}</button>
+          <button type="button" class="win-btn close" data-action="win-close" title="关闭" aria-label="Close window">${icons.winClose}</button>
         </div>
       </div>
 
@@ -4193,7 +4194,7 @@ function mountShell(): void {
             <span class="wordmark-name" data-tauri-drag-region>VODKA</span>
             <span class="wordmark-by" data-tauri-drag-region>by skuza</span>
           </div>
-          <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="Primary views">
+          <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="主导航">
             ${TABS.map(
               item => `
               <button type="button" class="nav-item" id="tab-${item.id}" role="tab"
@@ -4212,16 +4213,16 @@ function mountShell(): void {
             <div class="rail-links">
               <button type="button" class="rail-link fluxer" data-action="open-link" data-link="fluxer" title="Join the VODKA server on Fluxer">
                 <span class="rail-link-icon">${icons.chat}</span>
-                <span class="rail-link-text"><strong>Join Fluxer</strong><small>VODKA community</small></span>
+                <span class="rail-link-text"><strong>加入 Fluxer</strong><small>VODKA 社区</small></span>
               </button>
               <button type="button" class="rail-link kofi" data-action="open-link" data-link="kofi" title="Support VODKA on Ko-fi">
                 <span class="rail-link-icon">${icons.kofi}</span>
-                <span class="rail-link-text"><strong>Support VODKA</strong><small>Buy me a Ko-fi</small></span>
+                <span class="rail-link-text"><strong>支持 VODKA</strong><small>在 Ko-fi 支持</small></span>
               </button>
             </div>
-            <button type="button" class="rail-update-btn" id="rail-update-btn" data-action="check-update" title="Check for updates (GitHub, mirror git.gtahub.st)">
+            <button type="button" class="rail-update-btn" id="rail-update-btn" data-action="check-update" title="检查 GitHub 或镜像上的更新">
               <span class="rail-update-ver">v0.2.0</span>
-              <span class="rail-update-label">Check updates</span>
+              <span class="rail-update-label">检查更新</span>
             </button>
           </div>
         </aside>
@@ -4230,10 +4231,10 @@ function mountShell(): void {
           <main class="canvas" id="canvas">
             <div class="canvas-inner">
               <header class="page-head">
-                <h1 class="page-title" id="topbar-title">Play</h1>
+                <h1 class="page-title" id="topbar-title">开始游戏</h1>
                 <p class="page-meta" id="topbar-meta"></p>
               </header>
-              <div class="update-banner" id="update-banner" role="region" aria-label="VODKA update" hidden></div>
+              <div class="update-banner" id="update-banner" role="region" aria-label="VODKA 更新" hidden></div>
               <div class="notice" id="notice" role="status" hidden></div>
               <div id="pane" role="tabpanel"></div>
             </div>
@@ -4242,33 +4243,33 @@ function mountShell(): void {
       </div>
 
       <footer class="actionbar">
-        <button type="button" class="foot-status" data-action="rail-status" title="Show details">
+        <button type="button" class="foot-status" data-action="rail-status" title="查看详情">
           <span class="dot" id="rail-status-dot"></span>
-          <span class="rail-status-text" id="rail-status-text" aria-live="polite">Initializing…</span>
+          <span class="rail-status-text" id="rail-status-text" aria-live="polite">正在初始化…</span>
           <span class="live-chip" id="topbar-live-chip" hidden>
             <span class="dot live"></span>
             <span class="live-chip-label" id="topbar-live-label"></span>
           </span>
         </button>
-        <button type="button" class="btn text" data-process="shaders" title="Translate and cache the game's shaders ahead of play">
-          ${icons.shaders}<span>Prepare Shaders</span>
+        <button type="button" class="btn text" data-process="shaders" title="运行前预编译并缓存着色器">
+          ${icons.shaders}<span>预编译着色器</span>
         </button>
         <button type="button" class="btn primary btn-launch" id="topbar-launch" data-action="topbar-launch">
-          ${icons.play}<span>Play</span>
+          ${icons.play}<span>开始游戏</span>
         </button>
       </footer>
     </div>
 
     <div class="drawer-backdrop" id="drawer-backdrop"></div>
-    <aside class="palette-drawer" id="palette-drawer" role="dialog" aria-label="Palette Studio" aria-hidden="true">
+    <aside class="palette-drawer" id="palette-drawer" role="dialog" aria-label="配色编辑器" aria-hidden="true">
       <div class="drawer-head">
-        <span class="drawer-head-title">${icons.palette}<span>Palette Studio</span></span>
-        <button type="button" class="btn sm icon-only ghost" data-action="close-palette" aria-label="Close Palette Studio">${icons.close}</button>
+        <span class="drawer-head-title">${icons.palette}<span>配色编辑器</span></span>
+        <button type="button" class="btn sm icon-only ghost" data-action="close-palette" aria-label="关闭配色编辑器">${icons.close}</button>
       </div>
       <div class="drawer-body" id="palette-drawer-body"></div>
       <div class="drawer-foot">
-        <button type="button" class="btn sm" id="palette-reset-btn" data-action="palette-reset">Reset</button>
-        <button type="button" class="btn sm primary" data-action="palette-copy">${icons.copy}<span>Copy CSS Tokens</span></button>
+        <button type="button" class="btn sm" id="palette-reset-btn" data-action="palette-reset">重置</button>
+        <button type="button" class="btn sm primary" data-action="palette-copy">${icons.copy}<span>复制 CSS 颜色变量</span></button>
       </div>
     </aside>`
 }
@@ -4277,7 +4278,11 @@ async function main(): Promise<void> {
   mountShell()
   boot = await invoke<Bootstrap>('bootstrap')
   config = boot.config
-  definitions = new Map(boot.definitions.map(def => [def.key, def]))
+  definitions = new Map(boot.definitions.map(def => [def.key, {
+    ...def,
+    label: settingLabels[def.key] ?? def.label,
+    description: settingDescriptions[def.key] ?? def.description,
+  }]))
 
   await Promise.all([
     listen<ProcessStatus>('process-status', ({ payload }) => {

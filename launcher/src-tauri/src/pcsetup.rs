@@ -247,13 +247,13 @@ fn parse_pagefile(data: &str) -> Pagefile {
 }
 
 fn check_pagefile(facts: &Facts) -> Check {
-    let title = "Windows pagefile";
+    let title = "Windows 虚拟内存";
     let state = reg_value(MEMORY_KEY, "PagingFiles").map(|d| parse_pagefile(&d));
     let wanted_mb = ((facts.ram_gb.max(16.0)) * 1024.0) as u64;
     match state {
-        Some(Pagefile::Managed) => Check::new("pagefile", title, Status::Ok, "System managed: Windows grows it when the game needs more memory."),
+        Some(Pagefile::Managed) => Check::new("pagefile", title, Status::Ok, "由 Windows 管理。游戏需要更多内存时，系统会自动扩充。"),
         Some(Pagefile::Custom(mb)) if mb >= wanted_mb.max(16384) => {
-            Check::new("pagefile", title, Status::Ok, format!("Custom, up to {} GB.", mb / 1024))
+            Check::new("pagefile", title, Status::Ok, format!("手动设置，上限 {} GB。", mb / 1024))
         }
         Some(Pagefile::Custom(mb)) => Check::new(
             "pagefile",
@@ -261,17 +261,17 @@ fn check_pagefile(facts: &Facts) -> Check {
             Status::Bad,
             format!("Custom and small (up to {} GB). Shader preparation and the game can crash with 0xC0000005 / 0xC0000409 when it runs out.", mb / 1024),
         )
-        .fix("Set to System Managed", true, true),
-        Some(Pagefile::None) => Check::new("pagefile", title, Status::Bad, "Turned off. The game needs one: crashes are likely.")
-            .fix("Set to System Managed", true, true),
-        None => Check::new("pagefile", title, Status::Info, "Could not be read."),
+        .fix("交给 Windows 管理", true, true),
+        Some(Pagefile::None) => Check::new("pagefile", title, Status::Bad, "虚拟内存已关闭，游戏内存不足时容易闪退。")
+            .fix("交给 Windows 管理", true, true),
+        None => Check::new("pagefile", title, Status::Info, "未能读取这项设置。"),
     }
 }
 
 fn check_gpu(facts: &Facts) -> Check {
-    let title = "Graphics card";
+    let title = "显卡";
     if facts.gpu.is_empty() {
-        return Check::new("gpu", title, Status::Info, "Could not be read.");
+        return Check::new("gpu", title, Status::Info, "未能读取这项设置。");
     }
     let vram = format!("{} · {:.0} GB VRAM", facts.gpu, facts.vram_gb);
     match facts.vendor {
@@ -282,14 +282,14 @@ fn check_gpu(facts: &Facts) -> Check {
             Status::Warn,
             format!("{vram}. VODKA is tuned and tested on NVIDIA only; AMD cards often crash in the shader compiler. LarpCity has a separate AMD build."),
         )
-        .fix("Open LarpCity releases", false, false),
+        .fix("查看 LarpCity 发布页", false, false),
         _ => Check::new("gpu", title, Status::Warn, format!("{vram}. VODKA is tuned and tested on NVIDIA only.")),
     }
 }
 
 fn check_driver(facts: &Facts) -> Option<Check> {
     let (major, minor) = facts.nvidia_driver?;
-    let title = "NVIDIA driver";
+    let title = "NVIDIA 显卡驱动";
     let detail = format!("Version {major}.{minor:02}.");
     Some(if (major, minor) >= MIN_NVIDIA_DRIVER {
         Check::new("driver", title, Status::Ok, detail)
@@ -300,13 +300,13 @@ fn check_driver(facts: &Facts) -> Option<Check> {
             Status::Warn,
             format!("{detail} Older than {}.{:02}: update for DLSS 4 / Frame Generation and fewer driver resets.", MIN_NVIDIA_DRIVER.0, MIN_NVIDIA_DRIVER.1),
         )
-        .fix("Get the latest driver", false, false)
+        .fix("查看新版驱动", false, false)
     })
 }
 
 fn check_preset(facts: &Facts, console: &str, texture: &str) -> Option<Check> {
     let (want_console, want_texture) = recommended_preset(facts.vram_gb)?;
-    let title = "Settings for your VRAM";
+    let title = "显存与画质设置";
     let ok = console == want_console && (want_texture == "default" || texture == want_texture);
     let wanted = if want_texture == "default" {
         "Series S".to_owned()
@@ -317,7 +317,7 @@ fn check_preset(facts: &Facts, console: &str, texture: &str) -> Option<Check> {
         Check::new("preset", title, Status::Ok, format!("Matches the recommendation for {:.0} GB: {wanted}.", facts.vram_gb))
     } else {
         Check::new("preset", title, Status::Warn, format!("Recommended for {:.0} GB: {wanted}.", facts.vram_gb))
-            .fix("Apply recommended", false, false)
+            .fix("使用推荐设置", false, false)
     })
 }
 
@@ -325,13 +325,13 @@ fn check_nvprofile(facts: &Facts, exe: &Path, root: &Path) -> Option<Check> {
     if facts.vendor != 0x10de || !exe.is_file() {
         return None;
     }
-    let title = "NVIDIA shader cache profile";
+    let title = "NVIDIA 着色器缓存设置";
     let code = command(exe).current_dir(root).arg("nvprofile").status().ok()?.code();
     Some(match code {
-        Some(0) => Check::new("nvprofile", title, Status::Ok, "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets)."),
-        Some(2) => Check::new("nvprofile", title, Status::Warn, "The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.")
-            .fix("Apply NVIDIA profile", true, false),
-        _ => Check::new("nvprofile", title, Status::Info, "Could not be checked."),
+        Some(0) => Check::new("nvprofile", title, Status::Ok, "已为 VODKA 调高驱动的着色器堆上限，可减少 0x887A0005 闪退。"),
+        Some(2) => Check::new("nvprofile", title, Status::Warn, "驱动的着色器堆仍是默认 512 MB。8 GB 显卡运行时可能遇到 0x887A0005 闪退。")
+            .fix("应用 NVIDIA 配置", true, false),
+        _ => Check::new("nvprofile", title, Status::Info, "未能完成检查。"),
     })
 }
 
@@ -343,9 +343,9 @@ fn check_gpu_preference(facts: &Facts, exe: &Path) -> Option<Check> {
     if facts.adapters < 2 || !exe.is_file() {
         return None;
     }
-    let title = "GPU used by vodka.exe";
+    let title = "VODKA 使用的显卡";
     Some(if gpu_pref_value(exe).is_some_and(|v| v.contains("GpuPreference=2")) {
-        Check::new("gpupref", title, Status::Ok, "Set to High performance.")
+        Check::new("gpupref", title, Status::Ok, "已设为高性能。")
     } else {
         Check::new(
             "gpupref",
@@ -353,7 +353,7 @@ fn check_gpu_preference(facts: &Facts, exe: &Path) -> Option<Check> {
             Status::Warn,
             "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).",
         )
-        .fix("Use High performance GPU", false, false)
+        .fix("使用高性能显卡", false, false)
     })
 }
 
@@ -361,11 +361,11 @@ fn check_hags(facts: &Facts) -> Option<Check> {
     if facts.vendor != 0x10de {
         return None;
     }
-    let title = "Hardware-accelerated GPU scheduling";
+    let title = "硬件加速 GPU 调度";
     let mode = reg_value(GRAPHICS_KEY, "HwSchMode").and_then(|d| dword(&d));
     Some(match mode {
-        Some(2) => Check::new("hags", title, Status::Ok, "On (needed for DLSS Frame Generation)."),
-        _ => Check::new("hags", title, Status::Warn, "Off: DLSS Frame Generation cannot run without it.").fix("Turn on", true, true),
+        Some(2) => Check::new("hags", title, Status::Ok, "已开启。DLSS 帧生成需要此项。"),
+        _ => Check::new("hags", title, Status::Warn, "已关闭。要用 DLSS 帧生成，需要先开启此项。").fix("开启", true, true),
     })
 }
 
@@ -376,13 +376,13 @@ const GAME_FILES: &[(&str, &str)] = &[
 ];
 
 fn check_game_files(game_dir: &Path) -> Check {
-    let title = "Game files";
+    let title = "游戏文件";
     if game_dir.as_os_str().is_empty() {
-        return Check::new("gamefiles", title, Status::Info, "Choose the game folder in Settings → Game & Paths first.");
+        return Check::new("gamefiles", title, Status::Info, "请先在「设置 → 游戏与路径」选择游戏目录。");
     }
     let missing: Vec<&str> = GAME_FILES.iter().filter(|(p, _)| !game_dir.join(p).is_file()).map(|(_, l)| *l).collect();
     if missing.is_empty() {
-        Check::new("gamefiles", title, Status::Ok, "The files the game checks at start are there.")
+        Check::new("gamefiles", title, Status::Ok, "启动所需的游戏文件齐全。")
     } else {
         Check::new("gamefiles", title, Status::Bad, format!("Missing: {}. Re-copy your game dump.", missing.join(", ")))
     }
@@ -408,7 +408,7 @@ fn running(list: &[(&str, &'static str)], procs: &[String]) -> Vec<&'static str>
 }
 
 fn check_controllers(procs: &[String]) -> Check {
-    let title = "Controller remappers";
+    let title = "手柄映射工具";
     let found = running(REMAPPERS, procs);
     if found.is_empty() {
         Check::new(
@@ -435,7 +435,7 @@ fn check_overlays(procs: &[String]) -> Option<Check> {
     (!found.is_empty()).then(|| {
         Check::new(
             "overlays",
-            "Overlays",
+            "游戏叠加层",
             Status::Warn,
             format!("{} running: its overlay can crash Frame Generation or cost frames. Close it if you have problems.", found.join(", ")),
         )
@@ -455,7 +455,7 @@ fn free_gb(_path: &Path) -> Option<f64> {
 }
 
 fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
-    let title = "Memory and disk";
+    let title = "内存与磁盘";
     let mut notes = Vec::new();
     let mut status = Status::Ok;
     if facts.ram_gb > 0.0 {

@@ -33,3 +33,11 @@ node_modules/
 /logs/
 /saves/
 /storage/
+
+# Localized portable installations and local builds.
+launcher-config.json
+bindings.ini
+settings.ini
+.pnpm-store/
+.env
+.env.*

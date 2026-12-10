@@ -8,12 +8,15 @@
 use std::time::{Duration, Instant};
 
 use larp_game::settings::{Page, Target, When};
-use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
+use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone, char_width, display_width};
 
 use crate::modules::gameinput::mnk;
 use crate::vehicle::AutoCenterMode;
 
-use super::{Pick, QUEUED, State, file, save, state};
+use super::{Pick, QUEUED, State, save, state};
+
+#[path = "menu_zh.rs"]
+mod zh;
 
 /// The menu's actions, as bits of what is held.
 pub const UP: u32 = 1;
@@ -621,20 +624,33 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
         let line = lines.last_mut().expect("one line at least");
-        if !line.is_empty() && line.len() + 1 + word.len() > width {
-            lines.push(word.to_owned());
-        } else {
-            if !line.is_empty() {
-                line.push(' ');
+        let size = display_width(word);
+        if !line.is_empty() && display_width(line) + 1 + size > width {
+            lines.push(String::new());
+        } else if !line.is_empty() {
+            line.push(' ');
+        }
+        let mut line = lines.last_mut().expect("one line at least");
+        let mut used = display_width(line);
+        for c in word.chars() {
+            let cells = char_width(c);
+            if used + cells > width && !line.is_empty() {
+                lines.push(String::new());
+                line = lines.last_mut().expect("one line at least");
+                used = 0;
             }
-            line.push_str(word);
+            line.push(c);
+            used += cells;
         }
     }
     lines
 }
 
 fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
-    Span { column, text: text.into(), tone }
+    let text = text.into();
+    let translated = zh::localized(&text);
+    let text = if translated == text { text } else { translated.to_owned() };
+    Span { column, text, tone }
 }
 
 fn row(band: Band, spans: Vec<Span>) -> Row {
@@ -656,14 +672,14 @@ fn when_text(when: When) -> (&'static str, Tone) {
 fn title_bar(page: usize) -> Row {
     let mut title = vec![span(1, "Settings", Tone::Heading)];
     let mut column = 42;
-    for (i, name) in ["Picture", "Untested", "Controls"].iter().enumerate() {
+    for (i, name) in ["画面", "实验选项", "控制"].iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
         let text = if i == page {
             format!("[{name}]")
         } else {
             format!(" {name} ")
         };
-        let width = text.len() as u16 + 1;
+        let width = display_width(&text) as u16 + 1;
         title.push(span(column, text, tone));
         column += width;
     }
@@ -777,7 +793,7 @@ fn show_controls(s: &State) {
             spans.push(span(VALUE_AT, "[ Press key... ]", Tone::Later));
             spans.push(span(WHEN_AT, "listening", Tone::Later));
         } else if let Some(e) = s.menu.edit.filter(|_| selected) {
-            spans.push(span(VALUE_AT, format!("< {} >", control_choice_text(item, e)), Tone::Value));
+            spans.push(span(VALUE_AT, format!("< {} >", zh::localized(&control_choice_text(item, e))), Tone::Value));
             spans.push(span(WHEN_AT, when, when_tone));
         } else {
             spans.push(span(VALUE_AT, value, Tone::Value));
@@ -788,7 +804,7 @@ fn show_controls(s: &State) {
 
     rows.push(rule());
     let about_text = list.get(at).map_or("", |&item| control_row_view(item).3);
-    let mut about = wrap(about_text, (COLUMNS - 2) as usize);
+    let mut about = wrap(zh::localized(about_text), (COLUMNS - 2) as usize);
     about.resize(ABOUT_ROWS, String::new());
     for line in about.into_iter().take(ABOUT_ROWS) {
         rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
@@ -797,11 +813,11 @@ fn show_controls(s: &State) {
     let effect_text = if s.menu.rebind.is_some() {
         "Press any keyboard key or Mouse1..Mouse5 to bind. Esc cancels; Delete clears.".to_owned()
     } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
-        format!("Default: {}. Applies immediately and saves to bindings.ini.", mnk::CONTROLS[i].default_text)
+        format!("默认键位：{}。立即生效并写入 bindings.ini。", mnk::CONTROLS[i].default_text)
     } else {
         "Applies immediately and saves to bindings.ini. Hotkeys: F5 on-foot, F6 cursor, F8 auto-center, [/] sens.".to_owned()
     };
-    let mut effect = wrap(&effect_text, (COLUMNS - 2) as usize);
+    let mut effect = wrap(zh::localized(&effect_text), (COLUMNS - 2) as usize);
     effect.resize(EFFECT_ROWS, String::new());
     for line in effect.into_iter().take(EFFECT_ROWS) {
         rows.push(row(
@@ -811,7 +827,7 @@ fn show_controls(s: &State) {
     }
 
     let status = s.menu.note.clone().unwrap_or_else(|| match mnk::bindings_path() {
-        Some(p) => format!("File: {}", p.display()),
+        Some(p) => format!("文件：{}", p.display()),
         None => "Inactive: Mouse & Keyboard disabled (LARP_MNK=0, Enabled=0, or invalid bindings.ini).".to_owned(),
     });
     let max_status = (COLUMNS - 2) as usize;
@@ -873,7 +889,7 @@ fn show(s: &State) {
         let opt = &s.opts[o];
         let selected = top + slot == at;
         let label_tone = if selected { Tone::Heading } else { Tone::Text };
-        let mut spans = vec![span(LABEL_AT, opt.def.label, label_tone)];
+        let mut spans = vec![span(LABEL_AT, zh::label(opt.def.key, opt.def.label), label_tone)];
         match (&opt.env, s.menu.edit.filter(|_| selected)) {
             (Some((text, _)), _) => {
                 spans.push(span(VALUE_AT, text.clone(), Tone::Fixed));
@@ -882,14 +898,14 @@ fn show(s: &State) {
             (None, Some(e)) => {
                 spans.push(span(
                     VALUE_AT,
-                    format!("< {} >", opt.text(pick(e))),
+                    format!("< {} >", zh::value(&opt.text(pick(e)))),
                     Tone::Value,
                 ));
                 let (w, t) = when_text(opt.when(s.live));
                 spans.push(span(WHEN_AT, w, t));
             }
             (None, None) => {
-                spans.push(span(VALUE_AT, opt.text(opt.wanted), Tone::Value));
+                spans.push(span(VALUE_AT, zh::value(&opt.text(opt.wanted)), Tone::Value));
                 let (w, t) = when_text(opt.when(s.live));
                 spans.push(span(WHEN_AT, w, t));
             }
@@ -905,7 +921,7 @@ fn show(s: &State) {
     }
     rows.push(rule());
     let selected = list.get(at).map(|&o| &s.opts[o]);
-    let mut about = selected.map_or_else(Vec::new, |o| wrap(o.def.about, (COLUMNS - 2) as usize));
+    let mut about = selected.map_or_else(Vec::new, |o| wrap(zh::about(o.def.key, o.def.about), (COLUMNS - 2) as usize));
     about.resize(ABOUT_ROWS, String::new());
     for line in about.into_iter().take(ABOUT_ROWS) {
         rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
@@ -913,7 +929,7 @@ fn show(s: &State) {
     let (effect, effect_tone, state_line) = match selected {
         Some(o) => match (&o.env, o.def.env) {
             (Some((text, _)), Some(var)) => (
-                format!("Fixed by {var}={text} in the environment; the file's value is not used."),
+                format!("启动参数 {var}={text} 优先，设置文件中的值不会生效。"),
                 Tone::Fixed,
                 String::new(),
             ),
@@ -925,11 +941,16 @@ fn show(s: &State) {
                     Tone::Later
                 };
                 let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
-                    format!("This run: {}.", o.text(o.running))
+                    format!("本次运行：{}", zh::value(&o.text(o.running)))
                 } else {
                     super::ours_status(o.def.target)
                 };
-                (file::when(when), tone, running)
+                let effect = match when {
+                    When::Now => "立即生效。",
+                    When::Reset => "立即生效，游戏会重新创建渲染资源。",
+                    When::Start(_) => "下次启动游戏后生效。",
+                };
+                (effect.to_owned(), tone, running)
             }
         },
         None => (String::new(), Tone::Dim, String::new()),
@@ -980,5 +1001,23 @@ mod tests {
             assert!(def.about.starts_with("Experimental"), "{key}");
             assert!(def.label.chars().count() < usize::from(VALUE_AT - LABEL_AT), "{key}");
         }
+    }
+}
+
+#[cfg(test)]
+mod chinese_tests {
+    use super::*;
+
+    #[test]
+    fn chinese_labels_and_help_fit_the_f10_menu() {
+        for def in larp_game::settings::SETTINGS {
+            let label = zh::label(def.key, def.label);
+            let about = zh::about(def.key, def.about);
+            assert!(!zh::label(def.key, "").is_empty(), "{} missing label entry", def.key);
+            assert!(display_width(label) < usize::from(VALUE_AT - LABEL_AT), "{label}");
+            assert!(wrap(about, (COLUMNS - 2) as usize).len() <= ABOUT_ROWS, "{}: {about}", def.key);
+        }
+        assert_eq!(zh::value("default (off)"), "默认（关闭）");
+        assert_eq!(wrap("画面设置", 4), ["画面", "设置"]);
     }
 }
