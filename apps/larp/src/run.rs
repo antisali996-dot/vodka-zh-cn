@@ -34,6 +34,8 @@ pub fn run(
     // Our replacement shaders, before the title starts.
     larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     // DirectStorage's decoded results, beside the translations.
+    // Set worker affinity before starting the disk cache thread.
+    larp_hle::modules::placement::start();
     larp_hle::modules::dstorage::use_cache(cfg.cache_subdir("dstorage")?);
     let image = larp_loader::load(&prepared, &images)?;
     // The title's watchdog is fed while a draw or dispatch waits for its
@@ -212,8 +214,6 @@ pub fn run(
         }
     }
     let _pad_release = PadReleaseGuard;
-    // Which processors title threads run on, before anything starts one.
-    larp_hle::modules::placement::start();
     // The settings file before the hooks that read it.
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
     larp_loader::report_crashes();

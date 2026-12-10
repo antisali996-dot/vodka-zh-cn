@@ -183,8 +183,12 @@ function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice
                 $reader = [IO.StreamReader]::new([IO.File]::Open($stderr,'Open','Read','ReadWrite'))
                 try { $log = $reader.ReadToEnd() } finally { $reader.Dispose() }
                 if ($log -match 'panicked at|host GPU device removed|fatal error') { throw '自检日志出现致命错误。' }
+                if ($log -match 'dstorage store: new[^\r\n]*emptied_mb=(?!0\b)\d+') {
+                    throw '新内核会使现有 DirectStorage 缓存失效，禁止部署到原目录。'
+                }
                 $success = $log -match 'swap chain: presenting to a window' -and
-                    (!$requireDevice -or $log -match 'device placement: background worker on E cores') -and
+                    (!$requireDevice -or ($log -match 'background worker on E cores role="pipeline-compile"' -and
+                        $log -match 'background worker on E cores role="dstorage-cache"')) -and
                     [regex]::Matches($log,'\b[0-9.]+ fps, [0-9.]+ ms/frame').Count -ge 2
             } until ($success -or $timer.Elapsed.TotalSeconds -ge 100)
             if (!$success) { throw '启动自检未在 100 秒内输出足够画面与线程日志。' }
@@ -286,6 +290,14 @@ if ($ResumeFromBackup) {
         # Only compare startup, not gameplay or frame generation configurations.
         try { $baseline = Invoke-StartupCheck $config (Join-Path $install 'vodka.exe') 'baseline' $false }
         catch { Write-Warning "旧版对照启动未完成 $($_.Exception.Message)" }
+    }
+    if (!$baseline -and (Test-Path -LiteralPath $latest)) {
+        $last = Get-Content -LiteralPath $latest -Raw | ConvertFrom-Json -AsHashtable
+        if ($last.startup.baseline -and $last.backup.binaries['vodka.exe'].sha256 -eq (Get-FileHash -LiteralPath (Join-Path $install 'vodka.exe')).Hash -and
+            $last.preservation.launcherConfig -eq (Get-FileHash -LiteralPath (Join-Path $install 'launcher-config.json')).Hash -and
+            $last.preservation.gameSettings -eq (Get-FileHash -LiteralPath (Join-Path $config.paths.dataDir '7952987A\settings.ini')).Hash) {
+            $baseline = $last.startup.baseline
+        }
     }
     $device = Invoke-StartupCheck $config $Manifest.core 'device' $true
 }
