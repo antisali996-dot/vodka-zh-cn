@@ -36,6 +36,24 @@ pub fn run(
     // DirectStorage's decoded results, beside the translations.
     // Set worker affinity before starting the disk cache thread.
     larp_hle::modules::placement::start();
+    #[allow(unexpected_cfgs)]
+    #[cfg(pgo_collect)]
+    {
+        let _ = std::thread::Builder::new()
+            .name("pgo-profile-flush".into())
+            .spawn(|| {
+                larp_gpu::device_placement::bind_background("pgo-flush");
+                unsafe extern "C" {
+                    fn __llvm_profile_write_file() -> i32;
+                }
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(15));
+                    // SAFETY: linked from LLVM's profiler runtime under -C profile-generate.
+                    let rc = unsafe { __llvm_profile_write_file() };
+                    tracing::info!(rc, "pgo: flushed profile counters");
+                }
+            });
+    }
     larp_hle::modules::dstorage::use_cache(cfg.cache_subdir("dstorage")?);
     let image = larp_loader::load(&prepared, &images)?;
     // The title's watchdog is fed while a draw or dispatch waits for its
