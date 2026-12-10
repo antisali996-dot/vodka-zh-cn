@@ -302,6 +302,16 @@ fn end() {
     super::gameinput::shutdown();
     // Compiled host pipelines kept for the next run.
     larp_gpu::pipeline::save_pipeline_cache();
+    // Flush LLVM PGO counters before hard termination bypasses CRT atexit hooks.
+    #[allow(unexpected_cfgs)]
+    #[cfg(pgo_collect)]
+    {
+        unsafe extern "C" {
+            fn __llvm_profile_write_file() -> i32;
+        }
+        // SAFETY: linked from LLVM's profiler runtime when built with -C profile-generate.
+        let _ = unsafe { __llvm_profile_write_file() };
+    }
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

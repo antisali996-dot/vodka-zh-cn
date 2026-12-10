@@ -144,6 +144,15 @@ extern "C" fn detach_all() {
 /// Ends this process when the title images do not detach in time. It does
 /// not use the heap or any lock: a thread that ended can hold them.
 fn end_process() {
+    #[allow(unexpected_cfgs)]
+    #[cfg(pgo_collect)]
+    {
+        unsafe extern "C" {
+            fn __llvm_profile_write_file() -> i32;
+        }
+        // SAFETY: linked from LLVM's profiler runtime when built with -C profile-generate.
+        let _ = unsafe { __llvm_profile_write_file() };
+    }
     // SAFETY: ends this process, which is exiting anyway.
     unsafe {
         windows_sys::Win32::System::Threading::TerminateProcess(
