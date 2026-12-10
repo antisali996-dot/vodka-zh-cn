@@ -3,8 +3,8 @@ setlocal
 set "PWSH=pwsh"
 where pwsh >nul 2>nul
 if errorlevel 1 (
-    if exist "C:\Users\Jay\.dsh\profiles\desktop\node_modules\@dsh-ops\pwsh-win32-x64\bin\pwsh.exe" (
-        set "PWSH=C:\Users\Jay\.dsh\profiles\desktop\node_modules\@dsh-ops\pwsh-win32-x64\bin\pwsh.exe"
+    if exist "%USERPROFILE%\.dsh\profiles\desktop\node_modules\@dsh-ops\pwsh-win32-x64\bin\pwsh.exe" (
+        set "PWSH=%USERPROFILE%\.dsh\profiles\desktop\node_modules\@dsh-ops\pwsh-win32-x64\bin\pwsh.exe"
     )
 )
 "%PWSH%" -NoProfile -File "%~dp0scripts\device-pgo-sample.ps1"
