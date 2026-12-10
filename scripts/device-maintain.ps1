@@ -2,6 +2,7 @@
 param(
     [Parameter(ParameterSetName='Build')][switch]$BuildOnly,
     [Parameter(ParameterSetName='Deploy')][switch]$DeployBuilt,
+    [Parameter(ParameterSetName='Deploy')][string]$ResumeFromBackup,
     [Parameter(ParameterSetName='Rollback')][switch]$Rollback
 )
 
@@ -118,4 +119,4 @@ if ($manifest.revision -ne $revision) {
     git -C $project diff --quiet $manifest.revision HEAD -- apps crates launcher shaders .cargo Cargo.toml Cargo.lock rust-toolchain.toml
     if ($LASTEXITCODE) { throw '构建产物与分支源码不符。' }
 }
-& (Join-Path $PSScriptRoot 'device-deploy.ps1') -Manifest $manifest
+& (Join-Path $PSScriptRoot 'device-deploy.ps1') -Manifest $manifest -ResumeFromBackup $ResumeFromBackup

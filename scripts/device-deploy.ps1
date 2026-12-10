@@ -1,6 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Deploy')]
 param(
     [Parameter(ParameterSetName='Deploy', Mandatory)]$Manifest,
+    [Parameter(ParameterSetName='Deploy')][string]$ResumeFromBackup,
     [Parameter(ParameterSetName='Rollback', Mandatory)][switch]$Rollback
 )
 
@@ -239,13 +240,55 @@ foreach ($entry in $paths.Values) {
 }
 $before = Get-PreservedState $config
 $baseline = $null
-if (!(Test-Path -LiteralPath $latest)) {
-    # Same personal settings and independent copies of the same starting cache.
-    # Only compare startup, not gameplay or frame generation configurations.
-    try { $baseline = Invoke-StartupCheck $config (Join-Path $install 'vodka.exe') 'baseline' $false }
-    catch { Write-Warning "旧版对照启动未完成 $($_.Exception.Message)" }
+if ($ResumeFromBackup) {
+    # Recover a deploy interrupted after smoke testing. Both logs must be fresh,
+    # match the exact build, and use the same still-installed personal settings.
+    $resume = (Resolve-Path -LiteralPath $ResumeFromBackup).Path
+    if ((Split-Path -Parent $resume) -ne $backups) { throw '恢复点必须在维护备份目录中。' }
+    $saved = Get-Content -LiteralPath (Join-Path $resume 'manifest.json') -Raw | ConvertFrom-Json
+    foreach ($name in 'vodka.exe','launcher-config.json','data\7952987A\settings.ini') {
+        $expected = ($saved | Where-Object Path -eq $name).SHA256
+        if (!$expected -or (Get-FileHash -LiteralPath (Join-Path $install $name)).Hash -ne $expected
+            -or (Get-FileHash -LiteralPath (Join-Path $resume $name)).Hash -ne $expected) {
+            throw "恢复点与现用文件不符 $name"
+        }
+    }
+    $stats = @{}
+    $effective = @{}
+    foreach ($label in 'baseline','device') {
+        $prefix = Join-Path $work ("verification\$($Manifest.buildId)-$label")
+        $logFile = Get-Item -LiteralPath "$prefix-stderr.log"
+        if ($logFile.LastWriteTime -lt (Get-Date).AddMinutes(-30)) { throw '启动自检结果已过期。' }
+        $log = [IO.File]::ReadAllText($logFile.FullName)
+        $out = [IO.File]::ReadAllText("$prefix-stdout.log")
+        $effective[$label] = [regex]::Match($out,'options set: ([^\r\n]+)').Groups[1].Value
+        if (!$effective[$label] -or $log -match 'panicked at|host GPU device removed|fatal error'
+            -or [regex]::Matches($log,'\b[0-9.]+ fps, [0-9.]+ ms/frame').Count -lt 2) {
+            throw "启动记录未通过复核 $label"
+        }
+        if ($label -eq 'device' -and (!$log.Contains("VODKA-BUILD-ID:$($Manifest.buildId);")
+            -or $log -notmatch 'background worker on E cores')) { throw '专属构建或 E 核日志未通过复核。' }
+        $t0 = [regex]::Match($log,'(?m)^([0-9T:.\-]+Z).*vodka build').Groups[1].Value
+        $t1 = [regex]::Match($log,'(?m)^([0-9T:.\-]+Z).*swap chain: presenting').Groups[1].Value
+        if (!$t0 -or !$t1) { throw "启动计时缺失 $label" }
+        $stats[$label]=[pscustomobject]@{
+            label=$label
+            swapChainSeconds=[math]::Round(([DateTimeOffset]::Parse($t1)-[DateTimeOffset]::Parse($t0)).TotalSeconds,2)
+            workers=[regex]::Match($log,'host pipeline workers: started workers=(\d+)').Groups[1].Value
+            idleArenaMiB=[regex]::Match($log,'up to (\d+) MB of returned arena pages').Groups[1].Value
+        }
+    }
+    if ($effective.baseline -ne $effective.device) { throw '新旧自检的实际生效配置不同。' }
+    $baseline=$stats.baseline; $device=$stats.device
+} else {
+    if (!(Test-Path -LiteralPath $latest)) {
+        # Same personal settings and independent copies of the same starting cache.
+        # Only compare startup, not gameplay or frame generation configurations.
+        try { $baseline = Invoke-StartupCheck $config (Join-Path $install 'vodka.exe') 'baseline' $false }
+        catch { Write-Warning "旧版对照启动未完成 $($_.Exception.Message)" }
+    }
+    $device = Invoke-StartupCheck $config $Manifest.core 'device' $true
 }
-$device = Invoke-StartupCheck $config $Manifest.core 'device' $true
 Close-IdleLaunchers
 if ((Get-PreservedState $config) -ne $before) { throw '自检期间用户文件发生变化，部署已中止。' }
 $backup = New-BinaryBackup
