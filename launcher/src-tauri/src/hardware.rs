@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hardware {
     pub gpu: Option<String>,
@@ -11,6 +11,12 @@ pub struct Hardware {
 
 #[cfg(windows)]
 pub fn detect() -> Hardware {
+    static HARDWARE: std::sync::OnceLock<Hardware> = std::sync::OnceLock::new();
+    HARDWARE.get_or_init(device_hardware).clone()
+}
+
+#[cfg(windows)]
+fn device_hardware() -> Hardware {
     use windows::{
         Wdk::System::SystemServices::RtlGetVersion,
         Win32::{
@@ -49,7 +55,7 @@ pub fn detect() -> Hardware {
                             .ok()
                     })
                     .filter_map(|adapter| adapter.GetDesc1().ok())
-                    .find(|desc| desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0)
+                    .find(|desc| desc.VendorId == 0x10de && desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0)
             })
     };
     let os = if unsafe { RtlGetVersion(&mut version) }.is_ok() {

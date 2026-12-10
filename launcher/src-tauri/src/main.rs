@@ -39,6 +39,7 @@ fn reply<T>(result: Result<T>) -> Reply<T> {
 #[serde(rename_all = "camelCase")]
 struct Bootstrap {
     app_version: String,
+    device_play: bool,
     config: Config,
     config_path: PathBuf,
     default_launch: LaunchOptions,
@@ -54,6 +55,7 @@ fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
     };
     Bootstrap {
         app_version: updater::CURRENT_VERSION.to_owned(),
+        device_play: std::env::args_os().any(|arg| arg == "--device-play"),
         config,
         config_path: state.base.join("launcher-config.json"),
         default_launch: LaunchOptions::default(),

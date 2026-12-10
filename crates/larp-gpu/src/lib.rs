@@ -31,6 +31,8 @@ mod made;
 mod heaps;
 mod sparse;
 pub mod cardmem;
+#[cfg(windows)]
+pub mod device_placement;
 mod hostmem;
 mod poolheap;
 mod ownedslab;

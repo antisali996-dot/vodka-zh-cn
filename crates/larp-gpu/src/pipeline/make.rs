@@ -940,6 +940,8 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
 fn listed() {
     HOLD.store(true, Ordering::Relaxed);
     let spawned = std::thread::Builder::new().name("larp-pipelines-listed".into()).spawn(|| {
+        #[cfg(windows)]
+        crate::device_placement::bind_background("pipeline-preload");
         let began = Instant::now();
         let list = super::created::list();
         let containers = super::created::containers();
@@ -1275,7 +1277,11 @@ fn next() -> Arc<Pending> {
 /// 83,579 listed pipelines anew in 253 s.
 fn worker_count() -> usize {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let workers = (logical * 3 / 4).clamp(2, 24);
+    let mut workers = (logical * 3 / 4).clamp(2, 24);
+    #[cfg(windows)]
+    if let Some(limit) = crate::device_placement::worker_limit() {
+        workers = workers.min(limit);
+    }
     tracing::info!(workers, "host pipeline workers: started");
     workers
 }
@@ -1342,6 +1348,8 @@ fn workers() -> bool {
             let spawned = std::thread::Builder::new()
                 .name(format!("larp-pipelines-{i}"))
                 .spawn(|| {
+                    #[cfg(windows)]
+                    crate::device_placement::bind_background("pipeline-compile");
                     disable_worker_power_throttling();
                     let mut current_bulk = None;
                     sync_worker_priority(bulk_building(), &mut current_bulk);

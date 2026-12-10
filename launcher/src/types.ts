@@ -66,6 +66,7 @@ export interface Definition {
 
 export interface Bootstrap {
   appVersion: string
+  devicePlay: boolean
   config: Config
   configPath: string
   defaultLaunch: LaunchOptions

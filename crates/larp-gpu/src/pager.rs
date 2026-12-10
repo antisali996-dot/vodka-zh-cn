@@ -494,7 +494,15 @@ fn keep_pages() -> u32 {
         let mb: u64 = std::env::var("LARP_ARENA_KEEP")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(256);
+            .unwrap_or_else(|| {
+                // Limit idle committed arena pages on the 16 GiB device.
+                // Required loads and the title's pool remain on the existing path.
+                #[cfg(windows)]
+                if crate::device_placement::worker_limit().is_some() {
+                    return 128;
+                }
+                256
+            });
         let pages = (mb.min(1 << 20) << 20) / PAGE as u64;
         if pages > 0 {
             tracing::info!(

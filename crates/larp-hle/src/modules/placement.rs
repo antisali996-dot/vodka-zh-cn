@@ -298,6 +298,15 @@ fn chosen() -> Option<usize> {
         );
         return None;
     }
+    if std::env::var("VODKA_DEVICE_BACKGROUND").as_deref() != Ok("0")
+        && let Ok(cores) = classed_cores()
+        && let Some(efficiency) = device_efficiency_mask(&cores, allowed as u64, wanted)
+    {
+        larp_gpu::device_placement::configure(efficiency as usize);
+        tracing::info!(p_cores = listed(wanted), e_cores = listed(efficiency),
+            "device placement: frame/game threads on P cores; selected compile and storage workers on E cores");
+        return Some(wanted as usize);
+    }
     tracing::info!(
         bound = listed(wanted),
         free = listed(allowed as u64),
@@ -306,6 +315,28 @@ fn chosen() -> Option<usize> {
          libraries' threads) runs on all of the process's processors"
     );
     Some(wanted as usize)
+}
+
+// This device exposes a single group of eight P and eight E cores without SMT.
+fn device_efficiency_mask(cores: &[(u8, u64)], allowed: u64, wanted: u64) -> Option<u64> {
+    let fastest = cores.iter().map(|&(class, _)| class).max()?;
+    let slowest = cores.iter().map(|&(class, _)| class).min()?;
+    if cores.len() != 16 || fastest == slowest || allowed.count_ones() != 16 {
+        return None;
+    }
+    let (mut fast, mut slow) = (0, 0);
+    for &(class, mask) in cores {
+        if mask.count_ones() != 1 || (fast | slow) & mask != 0 {
+            return None;
+        }
+        match class {
+            class if class == fastest => fast |= mask,
+            class if class == slowest => slow |= mask,
+            _ => return None,
+        }
+    }
+    (fast == wanted && fast.count_ones() == 8 && slow.count_ones() == 8
+        && (fast | slow) == allowed).then_some(slow)
 }
 
 /// Whose a bound thread is.
@@ -629,6 +660,14 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::{CONSOLE_PROCESSORS, largest_cache_mask};
+
+    #[test]
+    fn device_e_cores_are_selected_by_windows_class() {
+        let cores: Vec<_> = (0..16).map(|cpu| (u8::from(cpu % 2 == 0), 1_u64 << cpu)).collect();
+        assert_eq!(device_efficiency_mask(&cores, 0xffff, 0x5555), Some(0xaaaa));
+        assert_eq!(device_efficiency_mask(&cores, 0xfffe, 0x5554), None);
+        assert_eq!(device_efficiency_mask(&cores, 0xffff, 0x00ff), None);
+    }
 
     #[test]
     fn symmetric_l3_domains_choose_one_console_sized_domain() {

@@ -188,6 +188,7 @@ pub(crate) fn open(dir: PathBuf) {
     let started = std::thread::Builder::new()
         .name("dstorage store".into())
         .spawn(move || {
+            larp_gpu::device_placement::bind_background("dstorage-cache");
             let Some(store) = STORE.get() else { return };
             match load(store, &dir) {
                 Ok(files) => {

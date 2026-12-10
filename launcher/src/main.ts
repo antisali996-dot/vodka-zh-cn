@@ -3664,7 +3664,7 @@ function drawUpdateUi(): void {
         <div class="update-banner-actions">
           <button type="button" class="btn sm ghost" data-action="dismiss-update">稍后</button>
           <button type="button" class="btn sm primary" data-action="install-update"${busy ? ' disabled' : ''}>
-            <span>更新并重启</span>
+            <span>查看维护方法</span>
           </button>
         </div>
       </div>`
@@ -3697,27 +3697,7 @@ async function checkForUpdates(manual: boolean): Promise<void> {
 }
 
 async function installUpdate(): Promise<void> {
-  if (updateInstalling) return
-  if (isBusyProcess()) {
-    setNotice('Stop VODKA before installing an update.', true)
-    return
-  }
-  if (runtimeBusy) {
-    setNotice('Wait for runtime installation to finish before updating.', true)
-    return
-  }
-  updateInstalling = true
-  updateDismissed = false
-  updateProgress = { stage: 'checking', message: 'Starting update…', bytes: 0, total: null }
-  updateChrome()
-  try {
-    await invoke<UpdateInfo>('install_update', { larpExe: config.paths.larpExe })
-  } catch (error) {
-    updateInstalling = false
-    updateProgress = undefined
-    setNotice(error, true)
-    updateChrome()
-  }
+  setNotice('这是本机维护版。请说「更新这台电脑的 VODKA 维护版」来同步官方源码并保留中文补丁。')
 }
 
 /* ============================================================================
@@ -3787,6 +3767,8 @@ function wireEvents(): void {
         capturingBind = null
         settingsTab = button.dataset.jumpSettings as SettingsTab
         selectTab('Settings')
+        if (settingsTab === 'upscaling' && !runtimesChecked && !runtimeBusy) void refreshRuntimes(false)
+        if (settingsTab === 'keybinds' && !bindingsState) void refreshBindings()
       } else if (button.dataset.tab) {
         capturingBind = null
         selectTab(button.dataset.tab as Tab)
@@ -3794,6 +3776,8 @@ function wireEvents(): void {
         capturingBind = null
         settingsTab = button.dataset.settingsTab as SettingsTab
         drawSettingsTabContent()
+        if (settingsTab === 'upscaling' && !runtimesChecked && !runtimeBusy) void refreshRuntimes(false)
+        if (settingsTab === 'keybinds' && !bindingsState) void refreshBindings()
         const canvas = el('canvas')
         if (canvas) canvas.scrollTop = 0
       } else if (button.dataset.action) {
@@ -4348,27 +4332,16 @@ async function main(): Promise<void> {
     setNotice(boot.notice + '\n' + boot.configPath, true)
   }
 
-  void refreshReady()
-  void refreshSettings()
-  void refreshBindings()
-  if (config.paths.larpExe) {
-    void refreshRuntimes(false)
-  }
+  // The Play page only needs the selected paths and the saved settings.
+  // Runtime checks and PC diagnostics are still available on their own pages.
+  const readiness = refreshReady()
+  const settingsLoaded = refreshSettings()
   drawUpdateUi()
-  window.setTimeout(() => {
-    void checkForUpdates(false)
-  }, 1200)
-
-  // First start: open PC Setup once so new users see the recommended fixes.
-  let setupSeen = true
-  try {
-    setupSeen = localStorage.getItem('vodka.setupSeen') === '1'
-    localStorage.setItem('vodka.setupSeen', '1')
-  } catch {
-    // No storage: skip the first-run jump.
+  if (boot.devicePlay) {
+    await Promise.all([readiness, settingsLoaded])
+    if (ready) void launchProcess('play')
+    else setNotice('请先设置游戏和 VODKA 路径，再使用直接启动。', true)
   }
-  if (!setupSeen) selectTab('Setup')
-  else void refreshSetup()
 
   void invoke<Hardware>('hardware_info')
     .then(result => {
