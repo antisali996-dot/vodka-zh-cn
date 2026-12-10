@@ -1,3 +1,41 @@
+# VODKA 简体中文版
+
+基于 [skuza-oss/vodka v0.4.15](https://github.com/skuza-oss/vodka/tree/v0.4.15) 的独立汉化版本。上游源码快照对应提交 [`7c48fd8`](https://github.com/skuza-oss/vodka/commit/7c48fd881afb6aaca5a5056d15de48be23c5f0e1)。
+
+- 桌面启动器包含简体中文的首页、画面设置、键位、电脑检查和运行库页面。
+- 游戏内按 **F10** 可打开中文设置。菜单支持中文字符的绘制、列宽和换行。
+- 个别诊断提示、日志和第三方组件名称仍使用原文。
+
+仓库提供启动器、兼容层及构建所需源码。运行时需要自行准备有权使用的游戏文件和对应运行库。汉化更新与上游英文版本分别构建。用上游版本覆盖程序时，会恢复上游界面。
+
+## Windows x64 构建
+
+准备 Git、PowerShell、Rustup、Visual Studio C++ 构建工具、Windows SDK、支持 Shader Model 6.6 的 x64 DXC、Node.js、pnpm 和 WebView2。Rust 版本和目标平台见 [`rust-toolchain.toml`](rust-toolchain.toml)。
+
+在仓库根目录的 PowerShell 中运行：
+
+```powershell
+.\scripts\build-release.ps1
+```
+
+如果脚本找不到 DXC，先把 `$env:DXC` 设为本机 x64 `dxc.exe` 的绝对路径。脚本在 `dist` 中生成便携版，包含 `vodka.exe` 和 `vodka-launcher.exe`。有关硬件要求、运行库和使用方式，见下方上游说明。
+
+下面的命令运行 F10 菜单测试。
+
+```powershell
+cargo test --locked --release -p larp-hle --lib settings::menu
+```
+
+## 来源与许可
+
+- VODKA 上游和本仓库的修改按 [GPL-3.0-or-later](LICENSE) 发布。
+- F10 的中文词条、中文字形绘制和字符宽度处理源自 [CNF LARP 社区版本](https://github.com/KenethGreen/larp-GTA6/tree/0ef11a7f9bc6d7fec6b21563cac09da3394b3fbc)。
+- 部分桌面启动器用语参考 [TanTanTanS/larp-launcher](https://github.com/TanTanTanS/larp-launcher/blob/9d9e21122d852a99036486f15976cb200bc855c8/src/l10n.tsv)。相应的 [MIT 许可与版权声明](licenses/larp-launcher-MIT.txt) 随源码保留。
+
+---
+
+## Upstream README
+
 # VODKA
 
 **[💬 Join VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support on Ko-fi](https://ko-fi.com/skuza)**

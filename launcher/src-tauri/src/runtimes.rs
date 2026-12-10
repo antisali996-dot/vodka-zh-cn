@@ -55,7 +55,7 @@ const PACKAGES: &[Package] = &[
     Package {
         id: "agility",
         title: "Direct3D 12 Agility SDK 1.620.2",
-        detail: "Microsoft’s Direct3D 12 runtime.",
+        detail: "微软提供的 Direct3D 12 运行库，VODKA 渲染需要它。",
         folder: "D3D12",
         source: Source::Archive {
             url: "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
@@ -77,7 +77,7 @@ const PACKAGES: &[Package] = &[
     Package {
         id: "sdl",
         title: "SDL3 3.4.20",
-        detail: "Window and controller support.",
+        detail: "用于窗口和手柄支持。",
         folder: "",
         source: Source::Archive {
             url: "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20-win32-x64.zip",
@@ -99,7 +99,7 @@ const PACKAGES: &[Package] = &[
     Package {
         id: "dlss",
         title: "NVIDIA DLSS 310.9.16",
-        detail: "DLSS upscaling for GeForce RTX.",
+        detail: "为 RTX 显卡提供 DLSS 超分辨率。",
         folder: "dlss",
         source: Source::Files {
             base: "https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel",
@@ -113,7 +113,7 @@ const PACKAGES: &[Package] = &[
     Package {
         id: "dlss-rr",
         title: "NVIDIA DLSS Ray Reconstruction 310.9.16",
-        detail: "DLSS Ray Reconstruction denoiser (nvngx_dlssd.dll) for GeForce RTX.",
+        detail: "为 RTX 显卡提供光追降噪所需的 DLSS 光线重建组件。",
         folder: "dlss",
         source: Source::Files {
             base: "https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel",
@@ -127,7 +127,7 @@ const PACKAGES: &[Package] = &[
     Package {
         id: "dlss-int8",
         title: "DLSS INT8 Accelerator 0.4.3-bugfix2",
-        detail: "Hardware INT8 Tensor Core acceleration for DLSS SR & Ray Reconstruction on GeForce RTX 20/30 (sdli1995/dlssg_for_sm86).",
+        detail: "利用 RTX 20、30 系列的 INT8 Tensor Core 加速 DLSS 超分辨率和光线重建。",
         folder: "dlss-int8",
         source: Source::Archive {
             url: "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
@@ -185,7 +185,7 @@ const PACKAGES: &[Package] = &[
     Package {
         id: "fsr",
         title: "AMD FidelityFX 2.4.0",
-        detail: "FSR upscaling and universal 2× frame generation for any Direct3D 12 GPU.",
+        detail: "提供 FSR 超分辨率与 2× 帧生成，支持 Direct3D 12 显卡。",
         folder: "fsr",
         source: Source::Files {
             base: "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin",
@@ -211,7 +211,7 @@ const PACKAGES: &[Package] = &[
     Package {
         id: "streamline",
         title: "NVIDIA Streamline 2.14.16",
-        detail: "Native DLSS frame generation and Reflex (RTX 40/50 native; RTX 20/30 with MFG-Unlocker).",
+        detail: "提供 DLSS 帧生成和 Reflex。RTX 20、30 系列还需 MFG-Unlocker。",
         folder: "streamline",
         source: Source::Archive {
             url: "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
@@ -254,7 +254,7 @@ const PACKAGES: &[Package] = &[
     Package {
         id: "mfg",
         title: "Universal MFG-Unlocker 1.7.3",
-        detail: "Unlocks native Streamline DLSS Frame Generation (2×–4×) on GeForce RTX 20/30/40 series (dashdogy/MFG-Unlocker).",
+        detail: "为 RTX 20、30、40 系列启用 Streamline DLSS 2× 至 4× 帧生成。",
         folder: "mfg",
         source: Source::Archive {
             url: "https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.7.3/MFGUnlocker-v1.7.3.zip",
