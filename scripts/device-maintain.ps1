@@ -65,6 +65,7 @@ if (!$DeployBuilt) {
         $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue).KitsRoot10
         if ($kits) {
             $compiler = Get-ChildItem -LiteralPath (Join-Path $kits 'bin') -Directory -ErrorAction SilentlyContinue |
+                Where-Object Name -Match '^\d+(\.\d+){1,3}$' |
                 Sort-Object { [version]$_.Name } -Descending |
                 ForEach-Object { Join-Path $_.FullName 'x64\dxc.exe' } |
                 Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
@@ -113,5 +114,8 @@ if (!$DeployBuilt) {
 }
 if ($BuildOnly) { Get-Content -LiteralPath $marker; return }
 $manifest = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
-if ($manifest.revision -ne $revision) { throw '构建产物与分支提交不符。' }
+if ($manifest.revision -ne $revision) {
+    git -C $project diff --quiet $manifest.revision HEAD -- apps crates launcher shaders .cargo Cargo.toml Cargo.lock rust-toolchain.toml
+    if ($LASTEXITCODE) { throw '构建产物与分支源码不符。' }
+}
 & (Join-Path $PSScriptRoot 'device-deploy.ps1') -Manifest $manifest
