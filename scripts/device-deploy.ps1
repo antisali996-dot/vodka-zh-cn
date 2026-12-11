@@ -224,7 +224,7 @@ function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice
             if (!$process.HasExited) {
                 if (!$process.CloseMainWindow() -or !$process.WaitForExit(8000)) { $process.Kill(); $process.WaitForExit() }
             }
-            try { $pumpOut.GetAwaiter().GetResult(); $pumpErr.GetAwaiter().GetResult() } finally {
+            try { [void]$pumpOut.GetAwaiter().GetResult(); [void]$pumpErr.GetAwaiter().GetResult() } finally {
                 $outFile.Dispose(); $errFile.Dispose()
             }
         }
@@ -348,4 +348,4 @@ $deployment = [ordered]@{
     startup=[ordered]@{baseline=$baseline;device=$device}
 }
 $deployment | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $latest -Encoding utf8NoBOM
-Write-Host "已替换并校验两个 exe，个人配置、存档、mods 内容与缓存元数据检查一致。回滚备份 $($backup.directory)"
+Write-Host "已替换并校验两个 exe，个人配置、存档、mods 和缓存的 SHA-256 内容校验一致。回滚备份 $($backup.directory)"
