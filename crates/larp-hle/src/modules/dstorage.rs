@@ -539,7 +539,11 @@ fn scheduler() -> Option<&'static Scheduler> {
             .filter(|i| {
                 std::thread::Builder::new()
                     .name(format!("dstorage {i}"))
-                    .spawn(|| work(scheduler))
+                    .spawn(move || {
+                        #[cfg(windows)]
+                        larp_gpu::device_placement::bind_background("dstorage-worker");
+                        work(scheduler);
+                    })
                     .is_ok()
             })
             .count();

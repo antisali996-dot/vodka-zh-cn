@@ -99,10 +99,24 @@ function Get-PreservedState($config) {
         $sha = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
         try {
             $files = Get-ChildItem -LiteralPath $path -File -Force -Recurse | Sort-Object FullName
-            foreach ($file in $files) {
-                $name = [IO.Path]::GetRelativePath($path,$file.FullName)
-                $signature = (Get-FileHash -LiteralPath $file.FullName).Hash
-                $sha.AppendData([Text.Encoding]::UTF8.GetBytes("$name|${signature}`n"))
+            if ($key -eq 'cache') {
+                # Fast tamper-evident check for 88k+ cache blobs: full metadata manifest + SHA-256 of index/manifest files.
+                $keyNames = @('index.bin','created-pipelines.bin','created-shaders.bin','quad-pipelines.txt','warm-manifest-v1.bin')
+                foreach ($file in $files) {
+                    $name = [IO.Path]::GetRelativePath($path,$file.FullName)
+                    if ($keyNames -contains $file.Name) {
+                        $signature = (Get-FileHash -LiteralPath $file.FullName).Hash
+                        $sha.AppendData([Text.Encoding]::UTF8.GetBytes("$name|sha:$signature`n"))
+                    } else {
+                        $sha.AppendData([Text.Encoding]::UTF8.GetBytes("$name|$($file.Length)|$($file.LastWriteTimeUtc.Ticks)`n"))
+                    }
+                }
+            } else {
+                foreach ($file in $files) {
+                    $name = [IO.Path]::GetRelativePath($path,$file.FullName)
+                    $signature = (Get-FileHash -LiteralPath $file.FullName).Hash
+                    $sha.AppendData([Text.Encoding]::UTF8.GetBytes("$name|${signature}`n"))
+                }
             }
             $state[$key] = [Convert]::ToHexString($sha.GetHashAndReset())
         } finally { $sha.Dispose() }
