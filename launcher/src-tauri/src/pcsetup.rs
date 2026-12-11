@@ -962,7 +962,7 @@ mod tests {
         assert!(dirty.detail.contains("Victory"), "{}", dirty.detail);
 
         let msg = apply("shaders", &cfg, temp.path()).unwrap();
-        assert!(msg.contains("Removed 2"), "{msg}");
+        assert!(msg.contains("清理 2 个外部文件"), "{msg}");
         assert!(dir.join(shipped).is_file(), "VODKA's shipped file must remain");
         assert!(!dir.join(".shader-pack-version").exists());
         assert!(!dir.join("a53a7977fe762268.compute.dxil").exists());
