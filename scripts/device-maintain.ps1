@@ -60,6 +60,10 @@ if (!$DeployBuilt) {
     }
     $env:VODKA_DEVICE_EMBED_SHADERS = '1'
     if (!$env:DXC) {
+        $localCompiler = Join-Path $work 'tools/dxc-1.10.2611/bin/x64/dxc.exe'
+        if (Test-Path -LiteralPath $localCompiler -PathType Leaf) { $env:DXC = $localCompiler }
+    }
+    if (!$env:DXC) {
         $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue).KitsRoot10
         if ($kits) {
             $compiler = Get-ChildItem -LiteralPath (Join-Path $kits 'bin') -Directory -ErrorAction SilentlyContinue |
