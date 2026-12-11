@@ -16,6 +16,7 @@ mod run;
 mod shader;
 mod subrender;
 mod translate;
+mod weather;
 
 use std::path::PathBuf;
 
@@ -107,7 +108,8 @@ enum Command {
         /// Print one line per program and outcome.
         #[arg(long)]
         list: bool,
-        /// Worker threads (default: every logical core).
+        /// Worker threads (default: every logical core; with --pipelines
+        /// 3/4 of them, 2 to 24, fewer on low commit headroom).
         #[arg(long)]
         jobs: Option<usize>,
     },
@@ -118,7 +120,8 @@ enum Command {
         /// Also warm host D3D12 pipelines for each translated shader.
         #[arg(long)]
         pipelines: bool,
-        /// Worker threads (default: every logical core).
+        /// Worker threads (default: every logical core; with --pipelines
+        /// 3/4 of them, 2 to 24, fewer on low commit headroom).
         #[arg(long)]
         jobs: Option<usize>,
     },
@@ -176,6 +179,7 @@ enum Console {
 
 fn main() -> Result<()> {
     larp_core::logging::init();
+    larp_gpu::shader_replace::set_device_shaders(include!(concat!(env!("OUT_DIR"), "/device_shaders.rs")));
     // Logs the whole marker so link-time optimisation cannot drop its text.
     tracing::info!(build = std::hint::black_box(BUILD_ID), "vodka build");
     larp_tracy::thread_name("larp-main");

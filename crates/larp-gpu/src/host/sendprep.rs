@@ -25,7 +25,20 @@ const REPORT: u8 = 1;
 const LIVE: u8 = 2;
 
 /// A call below this weight (steps and 64 KiB units of bytes) is not split.
-const MIN_WEIGHT: u64 = 256;
+/// Defaults to 512 on <=12T CPUs to avoid over-splitting into 6-8 submits/frame
+/// while CPU-bound, and 256 on larger CPUs (`LARP_SEND_AS_PREPARED_MIN_WEIGHT`).
+fn min_weight() -> u64 {
+    static MIN: OnceLock<u64> = OnceLock::new();
+    *MIN.get_or_init(|| {
+        std::env::var("LARP_SEND_AS_PREPARED_MIN_WEIGHT")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or_else(|| {
+                let logical = std::thread::available_parallelism().map_or(8, |n| n.get());
+                if logical <= 12 { 512 } else { 256 }
+            })
+    })
+}
 
 /// Boundaries looked at and found not closed, at most, in one call.
 const MAX_TRIES: usize = 4;
@@ -44,7 +57,7 @@ fn mode() -> u8 {
             tracing::info!(
                 mode = name(m),
                 parts = parts(),
-                min_weight = MIN_WEIGHT,
+                min_weight = min_weight(),
                 "send as prepared: {}",
                 if m == REPORT {
                     "groups planned and timed, behaviour unchanged"
@@ -66,13 +79,20 @@ fn name(m: u8) -> &'static str {
 }
 
 /// `LARP_SEND_AS_PREPARED_PARTS`: the most groups a call is split into.
+/// Defaults to 2 on <=12T CPUs (cuts extra ExecuteCommandLists overhead while
+/// still overlapping GPU work) and 3 on >12T CPUs.
 fn parts() -> usize {
     static PARTS: OnceLock<usize> = OnceLock::new();
     *PARTS.get_or_init(|| {
+        let default = if std::thread::available_parallelism().map_or(8, |n| n.get()) <= 12 {
+            2usize
+        } else {
+            3usize
+        };
         std::env::var("LARP_SEND_AS_PREPARED_PARTS")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(3usize)
+            .unwrap_or(default)
             .clamp(2, 3)
     })
 }
@@ -222,14 +242,6 @@ struct Prefix {
     read: Vec<(usize, usize)>,
 }
 
-impl super::Reuse for Prefix {
-    fn reuse(&mut self) {
-        self.written.reuse();
-        self.by_copy.reuse();
-        self.read.reuse();
-    }
-}
-
 impl Prefix {
     fn take(&mut self, summaries: &[Summary]) {
         let writes = || summaries.iter().flat_map(|s| s.writes.iter().copied());
@@ -287,30 +299,54 @@ struct Plan {
     summaries: Vec<Summary>,
 }
 
-/// Plans the cuts of `lists` (the call's lists that run at once).
-fn plan(lists: &[This]) -> Plan {
-    thread_local! {
-        static PLAN_SEEN: RefCell<super::FastSet<This>> = RefCell::new(super::FastSet::default());
-        static PLAN_WRITTEN: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
-        static PLAN_BY_COPY: RefCell<Vec<(usize, usize, usize)>> = const { RefCell::new(Vec::new()) };
-    }
-    let n = lists.len();
-    {
-        let mut seen = super::Pooled::take(&PLAN_SEEN);
-        if lists.iter().copied().filter(|list| !list.is_null()).any(|list| !seen.insert(list)) {
-            add(CUT_TWICE, 1);
-            return Plan { bounds: vec![0, n], hosts: Vec::new(), summaries: Vec::new() };
+/// Fast zero-allocation lower-bound weight estimate for `lists` so small
+/// submissions (~85%+ of calls) skip `FastSet`, `line()` locking/cloning,
+/// and per-list `Summary` heap allocations completely.
+fn quick_weight(lists: &[This], threshold: u64) -> u64 {
+    use super::Step;
+    let mut total = 0u64;
+    for &l in lists {
+        for h in crate::list::host_lists_of(l) {
+            let d = h.deferred();
+            total += 1 + d.copies.len() as u64;
+            if total >= threshold {
+                return total;
+            }
+            for step in &d.copies {
+                match step {
+                    &Step::Copy(_, _, len, _) | &Step::Fill(_, _, len, _) => {
+                        total += (len >> 16) as u64;
+                        if total >= threshold {
+                            return total;
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
+    }
+    total
+}
+
+/// Plans the cuts of `lists` (the call's lists that run at once).
+#[cfg(test)]
+fn plan(lists: &[This]) -> Plan {
+    plan_with(lists, min_weight())
+}
+
+fn plan_with(lists: &[This], threshold: u64) -> Plan {
+    let n = lists.len();
+    let mut seen = super::FastSet::<This>::default();
+    if lists.iter().copied().filter(|list| !list.is_null()).any(|list| !seen.insert(list)) {
+        add(CUT_TWICE, 1);
+        return Plan { bounds: vec![0, n], hosts: Vec::new(), summaries: Vec::new() };
     }
     let hosts: Vec<Vec<&super::HostList>> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
     let counts: Vec<usize> = hosts.iter().map(Vec::len).collect();
-    let mut written = super::Pooled::take(&PLAN_WRITTEN);
-    let mut by_copy = super::Pooled::take(&PLAN_BY_COPY);
-    {
+    let (written, by_copy) = {
         let line = super::line();
-        written.extend_from_slice(&line.written);
-        by_copy.extend_from_slice(&line.by_copy);
-    }
+        (line.written.clone(), line.by_copy.clone())
+    };
     let sums: Vec<Summary> = lists.iter().zip(&hosts).map(|(&list, hosts)| {
         let mut summary = summary(hosts, Some((&written, &by_copy)));
         // Keep setup syncs in the first group because they order the whole
@@ -318,32 +354,27 @@ fn plan(lists: &[This]) -> Plan {
         summary.run |= crate::list::has_setup_sync(list);
         summary
     }).collect();
-    let bounds = cut_bounds(&sums, parts());
+    let bounds = cut_bounds_with(&sums, parts(), threshold);
     Plan { bounds, hosts: counts, summaries: sums }
 }
 
+#[cfg(test)]
 fn cut_bounds(sums: &[Summary], groups: usize) -> Vec<usize> {
-    thread_local! {
-        static CUT_PREFIX: RefCell<Prefix> = RefCell::new(Prefix::default());
-    }
+    cut_bounds_with(sums, groups, 256)
+}
+
+fn cut_bounds_with(sums: &[Summary], groups: usize, threshold: u64) -> Vec<usize> {
     let n = sums.len();
     let total: u64 = sums.iter().map(|s| s.weight).sum();
-    if total < MIN_WEIGHT {
+    if total < threshold {
         add(SMALL, 1);
         return vec![0, n];
     }
-    let target_count = groups.saturating_sub(1).min(2);
-    let mut target_buf = [0u64; 2];
-    for (idx, slot) in target_buf.iter_mut().take(target_count).enumerate() {
-        let k = idx + 1;
-        *slot = total >> (groups - k);
-    }
-    let targets = &target_buf[..target_count];
-    let mut bounds = Vec::with_capacity(groups + 1);
-    bounds.push(0);
+    let targets: Vec<u64> = (1..groups).map(|k| total >> (groups - k)).collect();
+    let mut bounds = vec![0];
     let mut t = 0;
     let mut weight = 0u64;
-    let mut prefix = super::Pooled::take(&CUT_PREFIX);
+    let mut prefix = Prefix::default();
     let mut covered = 0;
     let mut tries = 0;
     for j in 1..n {
@@ -423,9 +454,14 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
         add(SMALL, 1);
         return false;
     }
+    let threshold = min_weight();
+    if quick_weight(lists, threshold) < threshold {
+        add(SMALL, 1);
+        return false;
+    }
     let planning = Instant::now();
     let mut submitted = Some(host.submitted.lock().unwrap_or_else(|e| e.into_inner()));
-    let plan = plan(lists);
+    let plan = plan_with(lists, threshold);
     add(PLAN_US, planning.elapsed().as_micros() as u64);
     let groups = plan.bounds.len() - 1;
     if groups == 1 {

@@ -20,6 +20,7 @@ import {
   launchFields,
   pathFields,
   postfxFields,
+  worldFields,
   promptStyleOptions,
   runtimeHighlights,
   segmentedTitleControls,
@@ -94,17 +95,18 @@ const TITLE_CASE: Values = {
   windowed: '窗口',
   dlss: 'DLSS',
   fsr: 'FSR',
+  xess: 'XeSS',
   rcas: 'RCAS',
   cas: 'CAS',
   off: '关闭',
   on: '开启',
   boost: '增强',
   hardware: '硬件',
-  native: '原生 / DLAA',
+  native: '原生 / DLAA（实验性）',
   quality: '质量',
   balanced: '平衡',
   performance: '性能',
-  'ultra quality': '超高质量',
+  'ultra quality': '超高质量（实验性）',
   'ultra performance': '超高性能',
   '2x': '2×',
   '3x': '3×',
@@ -246,6 +248,23 @@ function isNvidiaGpu(): boolean {
   return !hardware?.gpu || /nvidia|geforce|rtx|gtx/i.test(hardware.gpu)
 }
 
+function isIntelGpu(): boolean {
+  return Boolean(hardware?.gpu && /\bintel\b|\barc\b/i.test(hardware.gpu))
+}
+
+function frameGenerationOptions(): SegmentedOption[] {
+  const gen = settingValue('frame_generator')
+  const xessNonIntel = gen === 'xess' && !isIntelGpu()
+  const fsrOnly2x = gen === 'fsr'
+  if (!xessNonIntel && !fsrOnly2x) return segmentedTitleControls.frame_generation
+  const reason = fsrOnly2x
+    ? 'FSR 帧生成仅支持 2×。'
+    : 'XeSS 帧生成在 NVIDIA / AMD 显卡上支持 2×，3× 与 4× 需要 Intel Arc。'
+  return segmentedTitleControls.frame_generation.map(opt =>
+    opt.value === '3x' || opt.value === '4x' ? { ...opt, disabled: true, title: reason } : opt,
+  )
+}
+
 function larpRootDir(): string {
   return config.paths.larpExe.replace(/[\\/][^\\/]+$/, '')
 }
@@ -308,25 +327,25 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     if (up === 'off') return { disabled: true, offHint: '开启超分辨率后可用。' }
   }
   if (key === 'dlssPreset' || key === 'ray_reconstruction' || key === 'dlssInt8') {
-    if (up === 'off' || up === 'fsr') {
+    if (up === 'off' || up === 'fsr' || up === 'xess') {
       return { disabled: true, offHint: '超分辨率设为 DLSS 或自动时可用。' }
     }
   }
   if (key === 'upscaler_sharpener') {
-    if (up === 'off' || up === 'fsr') {
-      return { disabled: true, offHint: 'Only when Upscaler is set to DLSS or Auto (FSR uses built-in RCAS).' }
+    if (up === 'off' || up === 'fsr' || up === 'xess') {
+      return { disabled: true, offHint: '超分辨率设为 DLSS 或自动时可选。FSR 和 XeSS 自行处理锐化。' }
     }
     const sharp = settingValue('upscaler_sharpening')
     if (sharp === 'off') {
-      return { disabled: true, offHint: 'Turn on Upscaler Sharpening above to choose RCAS or CAS.' }
+      return { disabled: true, offHint: '先开启超分辨率锐化，再选择 RCAS 或 CAS。' }
     }
   }
   if (key === 'frame_generator') {
-    if (fgOff) return { disabled: true, offHint: '先开启帧生成，再选择 DLSS 或 FSR。' }
+    if (fgOff) return { disabled: true, offHint: '先开启帧生成，再选择 DLSS、FSR 或 XeSS。' }
   }
   if (key === 'useMfgUnlocker') {
-    if (fgOff) return { disabled: true, offHint: 'Turn on Frame Generation above to use MFG-Unlocker.' }
-    if (gen === 'fsr') return { disabled: true, offHint: '仅用于 DLSS 帧生成。' }
+    if (fgOff) return { disabled: true, offHint: '先开启帧生成，再使用 MFG-Unlocker。' }
+    if (gen === 'fsr' || gen === 'xess') return { disabled: true, offHint: '仅用于 DLSS 帧生成。' }
   }
   return { disabled: false }
 }
@@ -341,15 +360,38 @@ function setNotice(text?: unknown, error = false, actions?: NoticeAction[]): voi
 }
 
 function refineFailureNotice(raw: string): { text: string; actions: NoticeAction[] } {
+  const isPagefileOom = /os error 1455|virtual memory \/ pagefile|paging file is too small/i.test(raw)
   const isGpuReset = /0x887a000[567]|gpu driver reset|device removed/i.test(raw)
-  const isVramOrOom = /0xc0000409|out of vram/i.test(raw)
+  const isVramOrOom = !isPagefileOom && /0xc0000409|out of vram/i.test(raw)
   const missingFixes = setupChecks.filter(c => c.fix && c.id !== 'gpu' && c.id !== 'driver')
   const warnings = setupChecks.filter(c => (c.status === 'bad' || c.status === 'warn') && !c.fix)
 
   const actions: NoticeAction[] = []
   if (missingFixes.length > 0) {
-    actions.push({ label: `Apply missing fixes (${missingFixes.length})`, action: 'setup-apply-all', primary: true })
+    actions.push({ label: `应用待处理的修复（${missingFixes.length} 项）`, action: 'setup-apply-all', primary: true })
     actions.push({ label: '打开电脑检查', action: 'notice-open-setup' })
+  }
+
+  if (isPagefileOom) {
+    const pf = setupChecks.find(c => c.id === 'pagefile')
+    if (pf?.fix) {
+      return {
+        text: `Windows 虚拟内存不足（系统错误 1455）。${pf.detail} 点击下方按钮交给 Windows 管理，然后重启系统。`,
+        actions: [
+          { label: '将虚拟内存交给 Windows 管理', action: 'setup-apply-all', primary: true },
+          { label: '打开电脑检查', action: 'notice-open-setup' },
+          { label: '打开日志目录', action: 'open-logs' },
+        ],
+      }
+    }
+    const detail = pf?.status === 'warn' ? ` ${pf.detail}` : ' 请在页面文件所在盘释放至少 20 GB 空间，或在另一块 SSD 上添加页面文件，并关闭占用内存的应用。'
+    return {
+      text: `Windows 虚拟内存不足（系统错误 1455）。系统提交量已达上限。${detail}`,
+      actions: [
+        { label: '打开电脑检查', action: 'notice-open-setup' },
+        { label: '打开日志目录', action: 'open-logs' },
+      ],
+    }
   }
 
   if (isGpuReset || isVramOrOom) {
@@ -361,8 +403,8 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
           ? '0xC0000409'
           : '0x887A0005'
     const prefix = isVramOrOom
-      ? `Out of VRAM / memory (${code})`
-      : `GPU Driver Reset / Device Removed (${code})`
+      ? `显存或内存不足（${code}）`
+      : `显卡驱动重置或设备丢失（${code}）`
 
     if (missingFixes.length > 0) {
       const names = missingFixes.map(c => c.title).join(', ')
@@ -374,16 +416,17 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
 
     // All PC Setup fixes are already applied — only suggest settings not yet lowered.
     const tips: string[] = []
-    const tex = Number(settingValue('texture_detail') ?? '0')
-    if (!Number.isNaN(tex) && tex >= 0) tips.push('lower Texture Detail (-1 or -2)')
+    const tex = String(settingValue('texture_detail') ?? 'default').toLowerCase()
+    if (tex === 'default' || tex === 'full' || tex === '0') tips.push('降低纹理细节（-1 或 -2）')
     const fg = String(settingValue('frame_generation') ?? 'off').toLowerCase()
-    if (fg !== 'off' && fg !== '0') tips.push('try Frame Generation Off')
+    if (fg !== 'off' && fg !== 'default' && fg !== '0') tips.push('尝试关闭帧生成')
     const mode = String(settingValue('upscaler_mode') ?? '').toLowerCase()
     if (mode === 'native' || mode === 'ultra quality' || mode === 'quality') {
-      tips.push('lower Upscaler Mode to Balanced or Performance')
+      tips.push('将超分辨率降为平衡或性能')
     }
-    const rt = String(settingValue('ray_tracing') ?? '').toLowerCase()
-    if (rt !== 'off' && rt !== '0') tips.push('try Ray Tracing Off to test stability')
+    if (config.launch.console === 'series-x') {
+      tips.push('尝试 Series S 预设以降低显存占用')
+    }
     if (warnings.length > 0) {
       tips.push(`check ${warnings.map(w => w.title).join(', ')} in PC Setup`)
     }
@@ -391,7 +434,7 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
 
     const nextStep = tips.length > 0 ? `To reduce GPU memory pressure: ${tips.join('; ')}.` : ''
     return {
-      text: `${prefix}: your PC Setup checks already pass. ${nextStep} If it keeps happening, share your logs from Open Logs Folder.`,
+      text: `${prefix}: your PC Setup checks already pass. ${nextStep} If it keeps happening, share your logs from 打开日志目录.`,
       actions: [
         { label: '打开画面设置', action: 'notice-open-graphics', primary: true },
         { label: '打开日志目录', action: 'open-logs' },
@@ -503,6 +546,15 @@ function saveTitleSetting(key: string, nextValue: string, label?: string, deboun
   if (nextValue === 'default') delete values[key]
   else values[key] = nextValue
   pendingSettingWrites[key] = nextValue
+
+  // Clamp 3x/4x down to 2x when switching to a generator that caps this GPU at 2x.
+  if (key === 'frame_generator' && (nextValue === 'fsr' || (nextValue === 'xess' && !isIntelGpu()))) {
+    const fg = settingValue('frame_generation')
+    if (fg === '3x' || fg === '4x') {
+      values.frame_generation = '2x'
+      pendingSettingWrites.frame_generation = '2x'
+    }
+  }
 
   const readable = label ?? definitions.get(key)?.label ?? key
   const valLabel = nextValue === 'default' ? 'Auto' : formatChoiceLabel(nextValue)
@@ -798,7 +850,9 @@ function renderSegmentedHtml(
   return `<div class="segmented" role="radiogroup" aria-label="${esc(key)}">${options
     .map(opt => {
       const pressed = opt.matches ? opt.matches.includes(current) : current === opt.value
-      return `<button type="button" class="seg-btn" data-seg-kind="${kind}" data-seg-key="${esc(key)}" data-seg-value="${esc(opt.value)}" aria-pressed="${pressed}"${disabled ? ' disabled' : ''}>${esc(opt.label)}</button>`
+      const isDisabled = disabled || Boolean(opt.disabled)
+      const titleAttr = opt.title ? ` title="${esc(opt.title)}"` : ''
+      return `<button type="button" class="seg-btn" data-seg-kind="${kind}" data-seg-key="${esc(key)}" data-seg-value="${esc(opt.value)}" aria-pressed="${pressed}"${titleAttr}${isDisabled ? ' disabled' : ''}>${esc(opt.label)}</button>`
     })
     .join('')}</div>`
 }
@@ -1025,7 +1079,7 @@ function renderMfgBannerOnPlay(): string {
   const fgVal = settingValue('frame_generation')
   const fgActive = fgVal !== 'default' && fgVal !== 'off'
   const genVal = settingValue('frame_generator')
-  const usingDlssFg = fgActive && genVal !== 'fsr'
+  const usingDlssFg = fgActive && genVal !== 'fsr' && genVal !== 'xess'
 
   if (!stack.checked) return ''
 
@@ -1077,6 +1131,35 @@ function renderMfgBannerOnPlay(): string {
     </div>`
 }
 
+function renderXessBannerOnPlay(): string {
+  if (!runtimesChecked) return ''
+  const up = settingValue('upscaler')
+  const fg = settingValue('frame_generation')
+  const fgActive = fg !== 'default' && fg !== 'off'
+  const gen = settingValue('frame_generator')
+  const wantsXess = up === 'xess' || (fgActive && gen === 'xess')
+  if (!wantsXess) return ''
+  const missing = packages.some(pkg => pkg.id === 'xess' && pkg.status === 'Missing')
+  if (!missing) return ''
+  const unavailable = !config.paths.larpExe
+  const disabled = unavailable || runtimeBusy || isBusyProcess() || updateInstalling
+  return `
+    <div class="mfg-inline-bar is-missing">
+      <div class="mfg-inline-info">
+        <span class="dot warn"></span>
+        <span>
+          <strong>需要 Intel XeSS 3.0.2 运行库</strong>
+          <span class="mfg-inline-sub">一键下载并校验 Intel XeSS 超分辨率、帧生成与 XeLL 组件。</span>
+        </span>
+      </div>
+      <div class="mfg-inline-actions">
+        <button type="button" class="btn sm primary" data-runtime="xess" data-unavailable="${unavailable}"${disabled ? ' disabled' : ''}>
+          ${icons.download}<span>安装 XeSS</span>
+        </button>
+      </div>
+    </div>`
+}
+
 function renderQuickGraphicsInner(): string {
   const up = settingValue('upscaler')
   const fg = settingValue('frame_generation')
@@ -1111,8 +1194,12 @@ function renderQuickGraphicsInner(): string {
       )}
       ${row(
         '帧生成',
-        '让画面看起来更流畅，2×、3×、4× 为插帧倍率。',
-        renderSegmentedHtml('setting', 'frame_generation', fg, segmentedTitleControls.frame_generation) +
+        !fgOff && gen === 'xess' && !isIntelGpu()
+          ? 'Intel XeSS 在 NVIDIA / AMD 显卡上支持 2×，3× 与 4× 需要 Intel Arc。'
+          : !fgOff && gen === 'fsr'
+            ? 'AMD FSR 可在不同厂商的显卡上插入一帧（2×）。'
+            : '在实际渲染的画面之间插入生成帧。',
+        renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) +
           renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, fgOff),
       )}
       ${row(
@@ -1121,6 +1208,7 @@ function renderQuickGraphicsInner(): string {
         renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate),
       )}
     </div>
+    ${renderXessBannerOnPlay()}
     ${renderMfgBannerOnPlay()}`
 }
 
@@ -1136,7 +1224,7 @@ function renderFactsBarInner(): string {
   const gpuLine = vram ? `${gpuShort} · ${vram}` : gpuShort
   const gameName = config.paths.gameDir ? baseName(config.paths.gameDir) : 'Not set'
   const verifiedCount = packages.filter(p => p.status === 'Verified').length
-  const totalCount = packages.length || 8
+  const totalCount = packages.length || 9
   const rtOk = runtimesChecked && verifiedCount === totalCount
   const rtLabel = !runtimesChecked
     ? 'Checking runtimes…'
@@ -1251,7 +1339,8 @@ function renderTitleSettingRow(def: Definition): string {
         <span class="slider-readout ${sl.isDefault ? 'is-default' : ''}" id="slider-readout-${esc(def.key)}">${esc(sl.text)}</span>
       </div>`
   } else if (!isRes && segmentedTitleControls[def.key]) {
-    controlHtml = renderSegmentedHtml('setting', def.key, current, segmentedTitleControls[def.key], dim.disabled)
+    const segOptions = def.key === 'frame_generation' ? frameGenerationOptions() : segmentedTitleControls[def.key]
+    controlHtml = renderSegmentedHtml('setting', def.key, current, segOptions, dim.disabled)
   } else if (!isRes && isBinarySwitchDef(def)) {
     controlHtml = renderSegmentedHtml(
       'setting',
@@ -1488,10 +1577,15 @@ function renderUpscalingCallout(): string {
 }
 
 function renderDlssRuntimeCallouts(): string {
-  if (!runtimesChecked || getFieldDimState('dlssInt8').disabled) return ''
+  if (!runtimesChecked) return ''
+  const dlssAvailable = !getFieldDimState('dlssInt8').disabled
+  const fg = settingValue('frame_generation')
+  const fgActive = fg !== 'default' && fg !== 'off'
+  const wantsXess = settingValue('upscaler') === 'xess' || (fgActive && settingValue('frame_generator') === 'xess')
   const features = [
-    { enabled: settingValue('ray_reconstruction') === 'on', id: 'dlss-rr', label: 'DLSS Ray Reconstruction' },
-    { enabled: config.launch.dlssInt8 !== 'off', id: 'dlss-int8', label: 'DLSS INT8 Accelerator' },
+    { enabled: wantsXess, id: 'xess', label: 'Intel XeSS 3.0.2' },
+    { enabled: dlssAvailable && settingValue('ray_reconstruction') === 'on', id: 'dlss-rr', label: 'DLSS 光线重建' },
+    { enabled: dlssAvailable && config.launch.dlssInt8 !== 'off', id: 'dlss-int8', label: 'DLSS INT8 加速组件' },
   ]
   const unavailable = !config.paths.larpExe
   const disabled = unavailable || runtimeBusy || isBusyProcess() || updateInstalling
@@ -1501,11 +1595,11 @@ function renderDlssRuntimeCallouts(): string {
       <div class="callout" role="note">
         <div class="callout-body">
           <span class="callout-icon">${icons.info}</span>
-          <p class="callout-text">Install the <strong>${esc(label)}</strong> runtime to use this setting.</p>
+          <p class="callout-text">安装 <strong>${esc(label)}</strong> 运行库后即可使用此设置。</p>
         </div>
         <div class="callout-actions">
           <button type="button" class="btn sm primary" data-runtime="${esc(id)}" data-unavailable="${unavailable}"${disabled ? ' disabled' : ''}>
-            ${icons.download}<span>Install ${esc(label)}</span>
+            ${icons.download}<span>安装 ${esc(label)}</span>
           </button>
         </div>
       </div>`)
@@ -2063,6 +2157,10 @@ function drawSettingsTabContent(): void {
       <div class="adv-section">
         <h3 class="adv-section-title">后处理与画面特效</h3>
         <div class="flat-rows">${postfxFields.map(renderFieldByKey).join('')}</div>
+      </div>
+      <div class="adv-section">
+        <h3 class="adv-section-title">世界与性能</h3>
+        <div class="flat-rows">${worldFields.map(renderFieldByKey).join('')}</div>
       </div>`
     return
   }
@@ -2830,6 +2928,9 @@ async function changePath(key: keyof Paths | 'mfgUnlocker', value: string): Prom
       settingsRequest++
       values = {}
       await refreshSettings()
+      if (previous) {
+        setNotice(`数据目录已更改。原存档仍在「${previous}」。可通过「电脑检查 → 导入存档」复制到新目录。`)
+      }
     }
     if (key === 'bindings' || key === 'gameDir') {
       bindingsState = undefined
@@ -3157,7 +3258,7 @@ async function resetActiveSettingsTab(): Promise<void> {
   let tabLabel = ''
   if (settingsTab === 'graphics') {
     tabLabel = 'Graphics'
-    launchChanged = resetKeys([...graphicsTabFields, ...postfxFields])
+    launchChanged = resetKeys([...graphicsTabFields, ...postfxFields, ...worldFields])
   } else if (settingsTab === 'upscaling') {
     tabLabel = 'Upscaling & Frame Gen'
     launchChanged = resetKeys(upscalingTabFields)

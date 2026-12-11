@@ -172,6 +172,39 @@ struct File {
 
 /// The usable files of the folder, or why the folder was not read.
 static FOLDER: OnceLock<Result<HashMap<ReplacementKey, File>, String>> = OnceLock::new();
+static DEVICE_SHADERS: OnceLock<&'static [(&'static str, &'static [u8])]> = OnceLock::new();
+
+/// Registers the official replacements compiled into the binary-only device build.
+pub fn set_device_shaders(shaders: &'static [(&'static str, &'static [u8])]) {
+    if !shaders.is_empty() {
+        let _ = DEVICE_SHADERS.set(shaders);
+    }
+}
+
+fn read_device_shaders() -> Option<HashMap<ReplacementKey, File>> {
+    let shaders = DEVICE_SHADERS.get()?;
+    if let Some(configured) = std::env::var_os("LARP_SHADER_REPLACE") {
+        // A separately configured pack retains the normal file-based loader.
+        let standard = std::env::current_exe().ok()?.parent()?.join("shader-replace");
+        if Path::new(&configured) != standard
+            && !matches!((std::fs::canonicalize(&configured), standard.canonicalize()),
+                (Ok(configured), Ok(standard)) if configured == standard)
+        {
+            return None;
+        }
+    }
+    let result = read_files(
+        Path::new("<vodka.exe>"),
+        shaders.iter().map(|(name, _)| PathBuf::from(name)).collect(),
+        |path| {
+            shaders.iter().find(|(name, _)| path.as_os_str() == *name)
+                .map(|(_, bytes)| bytes.to_vec())
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+        },
+    );
+    tracing::info!(usable = result.len(), "embedded device shader replacements loaded");
+    Some(result)
+}
 
 /// Programs replaced; files refused (when the folder was read, or at a
 /// program's first use); files whose program does not translate.
@@ -211,7 +244,9 @@ fn file(hash: &str, stage: &str) -> Option<&'static File> {
 /// `translate`, before any program is translated; each stops on the error,
 /// which names the folders looked for.
 pub fn open() -> Result<(), String> {
-    FOLDER.get_or_init(|| folder().and_then(|dir| read(&dir))).as_ref().map(|_| ()).map_err(Clone::clone)
+    FOLDER.get_or_init(|| {
+        read_device_shaders().map(Ok).unwrap_or_else(|| folder().and_then(|dir| read(&dir)))
+    }).as_ref().map(|_| ()).map_err(Clone::clone)
 }
 
 /// The usable files, read by [`open`] at the start.
@@ -250,6 +285,23 @@ const RETIRED: &[&str] = &[
     "89a622617919c92a.mesh",
     "a6a6702e5c2a8ba9.mesh",
     "b7a81f5b96f4ca93.mesh",
+    // Issue #109 / #123 / #31 / #63 / #80: orphaned foliage pixel replacements (paired with the
+    // retired mesh shaders above) plus hand-written graphics-stage replacements whose constant-row
+    // user-data cbuffer reads bypass the #2811 NVIDIA USER_ZERO fix (black objects, red foliage
+    // flicker, and tree model swapping on NVIDIA). Compute replacements remain active.
+    "64ea0f3428db6a24.pixel",
+    "6539386abadf88c7.pixel",
+    "43e24028d4a1faef.pixel",
+    "43fc2af1f70920f1.pixel",
+    "456f02b52910aabc.pixel",
+    "2d0cace65bc05bb2.pixel",
+    "e732a8b4bea4c0dd.vertex",
+    "1d7b30217b395cd8.vertex",
+    "23f70fe3863757dc.vertex",
+    "25ebc92075b62822.vertex",
+    "72c739b61097456d.vertex",
+    "f841ad74ec6e7367.mesh",
+    "5bd95fdec765c0d6.mesh",
 ];
 
 /// Whether `name` (`<hash>.<stage>.<extension>`) belongs to a retired replacement.
@@ -258,11 +310,21 @@ fn retired(name: &str) -> bool {
 }
 
 fn read(dir: &Path) -> Result<HashMap<ReplacementKey, File>, String> {
-    let mut files = HashMap::new();
-    let mut refused = 0u64;
     let entries = std::fs::read_dir(dir)
         .map_err(|e| format!("the replacement shaders' folder {} cannot be read: {e}", dir.display()))?;
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+    let paths = entries.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+    Ok(read_files(dir, paths, |path| std::fs::read(path)))
+}
+
+fn read_files(
+    dir: &Path,
+    mut paths: Vec<PathBuf>,
+    read_bytes: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
+) -> HashMap<ReplacementKey, File> {
+    let mut files = HashMap::new();
+    let mut refused = 0u64;
+    let read_bytes = |path: &Path| read_bytes(path).map_err(|e| format!("unreadable: {e}"));
+    let read_text = |path: &Path| String::from_utf8(read_bytes(path)?).map_err(|e| format!("unreadable: {e}"));
     paths.sort();
     let (declarations, paths): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "views"));
@@ -273,7 +335,7 @@ fn read(dir: &Path) -> Result<HashMap<ReplacementKey, File>, String> {
             tracing::info!(file = %path.display(), "shader replacement {name} is retired; the translation is used");
             continue;
         }
-        match load(&path) {
+        match read_bytes(&path).and_then(|bytes| load(&path, bytes)) {
             Ok((key, file)) => {
                 files.insert(key, file);
             }
@@ -296,7 +358,7 @@ fn read(dir: &Path) -> Result<HashMap<ReplacementKey, File>, String> {
                     key.0, key.1
                 ));
             }
-            let views = views(&path);
+            let views = read_text(&path).and_then(|text| views(&text));
             match views {
                 Ok((views, heap)) => {
                     let file = files.get_mut(&key).expect("checked above");
@@ -325,7 +387,7 @@ fn read(dir: &Path) -> Result<HashMap<ReplacementKey, File>, String> {
                 if !files.contains_key(&key) {
                     return Err(format!("an interface with no usable {}.{}.dxil beside it", key.0, key.1));
                 }
-                let interface = read_interface(&path)?;
+                let interface = read_interface(&read_text(&path)?)?;
                 files.get_mut(&key).expect("checked above").interface = Some(interface);
                 Ok(())
             });
@@ -343,7 +405,7 @@ fn read(dir: &Path) -> Result<HashMap<ReplacementKey, File>, String> {
         refused,
         "shader replacements: folder read"
     );
-    Ok(files)
+    files
 }
 
 /// The (hash, stage name, stage) a file of the folder is for, by its name:
@@ -360,8 +422,7 @@ fn key(name: &str, suffix: &str) -> Option<(ReplacementHash, &'static str, Shade
 /// descriptor is 32 bytes), optionally followed by the word `positions`
 /// ([`View`]); and a line `heap` for a replacement that also picks
 /// structures from the view heap. Whether it has that line.
-fn views(path: &Path) -> Result<(Vec<View>, bool), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("unreadable: {e}"))?;
+fn views(text: &str) -> Result<(Vec<View>, bool), String> {
     let mut views: Vec<View> = Vec::new();
     let mut heap = false;
     for (n, line) in text.lines().enumerate() {
@@ -407,8 +468,7 @@ fn views(path: &Path) -> Result<(Vec<View>, bool), String> {
 }
 
 /// What an `.interface` file declares ([`Interface`]).
-fn read_interface(path: &Path) -> Result<Interface, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("unreadable: {e}"))?;
+fn read_interface(text: &str) -> Result<Interface, String> {
     let mut f = Interface::default();
     for (n, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap_or_default().trim();
@@ -454,14 +514,13 @@ fn read_interface(path: &Path) -> Result<Interface, String> {
 
 /// A file of the folder: its key (hash, stage) and contents, or why it is
 /// refused.
-fn load(path: &Path) -> Result<(ReplacementKey, File), String> {
+fn load(path: &Path, mut bytes: Vec<u8>) -> Result<(ReplacementKey, File), String> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     let Some((hash, stage, kind)) = key(name, ".dxil") else {
         return Err(
             "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.dxil (or .views, a declaration)".to_owned()
         );
     };
-    let mut bytes = std::fs::read(path).map_err(|e| format!("unreadable: {e}"))?;
     let c = Container::parse(&bytes).map_err(|e| format!("its container does not parse ({e})"))?;
     if c.size != bytes.len() {
         return Err(format!("{} bytes, its container {}", bytes.len(), c.size));

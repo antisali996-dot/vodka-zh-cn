@@ -34,6 +34,10 @@ export interface LaunchOptions {
   lazyPipelines: boolean
   perfOverlay: boolean
   ultrawide: boolean
+  allowTearing: boolean
+  vsync: boolean
+  asyncCompute: boolean
+  weatherFix: boolean
   dsTriggers: boolean
   dsTriggerStrength: string
   dsLightbar: string

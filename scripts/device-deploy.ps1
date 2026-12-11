@@ -101,8 +101,7 @@ function Get-PreservedState($config) {
             $files = Get-ChildItem -LiteralPath $path -File -Force -Recurse | Sort-Object FullName
             foreach ($file in $files) {
                 $name = [IO.Path]::GetRelativePath($path,$file.FullName)
-                $signature = if ($key -eq 'cache') { "$($file.Length)/$($file.LastWriteTimeUtc.Ticks)" }
-                             else { (Get-FileHash -LiteralPath $file.FullName).Hash }
+                $signature = (Get-FileHash -LiteralPath $file.FullName).Hash
                 $sha.AppendData([Text.Encoding]::UTF8.GetBytes("$name|${signature}`n"))
             }
             $state[$key] = [Convert]::ToHexString($sha.GetHashAndReset())
@@ -124,7 +123,7 @@ function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice
     $process = $null
     try {
         Copy-Item -LiteralPath $binary -Destination (Join-Path $runtime 'vodka.exe')
-        foreach ($name in 'D3D12','dlss','streamline','mfg','fsr','SDL3.dll','RTX40MFG-UI.ini','RTX40MFG-UI-layout.ini') {
+        foreach ($name in 'D3D12','dlss','dlss-int8','streamline','mfg','fsr','xess','SDL3.dll','RTX40MFG-UI.ini','RTX40MFG-UI-layout.ini') {
             $source=Join-Path $install $name
             if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $runtime -Recurse }
         }
@@ -137,6 +136,15 @@ function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice
             robocopy $config.paths.cacheDir $cached /E /XJ /COPY:DAT /R:0 /W:0 /MT:8 /NFL /NDL /NJH /NJS /NP | Out-Host
             if ($LASTEXITCODE -ge 8) { throw '自检缓存副本复制失败。' }
         }
+        $shaderDir = $config.paths.shaderReplace
+        $standardShaders = Join-Path $install 'shader-replace'
+        if (!$shaderDir -or ([IO.Path]::GetFullPath($shaderDir).TrimEnd('\') -eq $standardShaders)) {
+            $shaderDir = Join-Path $runtime 'shader-replace'
+            if (Test-Path -LiteralPath $standardShaders -PathType Container) {
+                Copy-Item -LiteralPath $standardShaders -Destination $shaderDir -Recurse
+            }
+        }
+        $expectEmbedded = $requireDevice -and $Manifest.shaderCount -and $shaderDir -eq (Join-Path $runtime 'shader-replace')
         $info = [Diagnostics.ProcessStartInfo]::new()
         $info.FileName = Join-Path $runtime 'vodka.exe'
         $info.WorkingDirectory = $runtime
@@ -155,9 +163,9 @@ function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice
         if ($config.launch.skipIntro) { $info.ArgumentList.Add('-skipToIIS') }
         $vars = @{
             LARP_GAME_DIR=$config.paths.gameDir; LARP_CACHE_DIR=$cached; LARP_DATA_DIR=$data
-            LARP_SHADER_REPLACE=$config.paths.shaderReplace; LARP_MNK_BINDINGS=$bindings
+            LARP_SHADER_REPLACE=$shaderDir; LARP_MNK_BINDINGS=$bindings
             LARP_DLSS_PATH=(Join-Path $runtime 'dlss'); LARP_FSR_PATH=(Join-Path $runtime 'fsr')
-            LARP_STREAMLINE_DIR=(Join-Path $runtime 'streamline')
+            LARP_STREAMLINE_DIR=(Join-Path $runtime 'streamline'); LARP_XESS_PATH=(Join-Path $runtime 'xess')
             LARP_RESOLUTION=$config.launch.resolution; LARP_RT=$config.launch.rt
             LARP_SUBRENDER_WORKERS=$config.launch.subrenderWorkers
             LARP_LAZY_PIPELINES=[int]$config.launch.lazyPipelines
@@ -187,11 +195,12 @@ function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice
                     throw '新内核会使现有 DirectStorage 缓存失效，禁止部署到原目录。'
                 }
                 $success = $log -match 'swap chain: presenting to a window' -and
+                    (!$expectEmbedded -or $log -match "embedded device shader replacements loaded usable=$($Manifest.shaderCount)\b") -and
                     (!$requireDevice -or ($log -match 'background worker on E cores role="pipeline-compile"' -and
                         $log -match 'background worker on E cores role="dstorage-cache"')) -and
                     [regex]::Matches($log,'\b[0-9.]+ fps, [0-9.]+ ms/frame').Count -ge 2
             } until ($success -or $timer.Elapsed.TotalSeconds -ge 100)
-            if (!$success) { throw '启动自检未在 100 秒内输出足够画面与线程日志。' }
+            if (!$success) { throw '启动自检未在 100 秒内输出足够的画面、着色器与线程日志。' }
             $t0 = [regex]::Match($log,'(?m)^([0-9T:.\-]+Z).*vodka build').Groups[1].Value
             $t1 = [regex]::Match($log,'(?m)^([0-9T:.\-]+Z).*swap chain: presenting').Groups[1].Value
             $first = if ($t0 -and $t1) {

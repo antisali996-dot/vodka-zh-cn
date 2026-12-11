@@ -32,7 +32,18 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
     }
-    replacements();
+    let outputs = replacements();
+    println!("cargo:rerun-if-env-changed=VODKA_DEVICE_EMBED_SHADERS");
+    let mut embedded = String::from("&[\n");
+    if std::env::var_os("VODKA_DEVICE_EMBED_SHADERS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        for path in outputs {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            embedded.push_str(&format!("({name:?}, include_bytes!({:?})),\n", path.canonicalize().unwrap()));
+        }
+    }
+    embedded.push(']');
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("device_shaders.rs"), embedded).unwrap();
     build_id();
 }
 
@@ -114,16 +125,18 @@ fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), Stri
     std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
 }
 
-fn replacements() {
+fn replacements() -> Vec<PathBuf> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let shaders = repo.join("shaders");
     let sources = shaders.join("replace");
-    let out = repo.join("target").join("shader-replace");
+    println!("cargo:rerun-if-env-changed=VODKA_DEVICE_SHADER_OUT");
+    let out = std::env::var_os("VODKA_DEVICE_SHADER_OUT").map(PathBuf::from)
+        .unwrap_or_else(|| repo.join("target").join("shader-replace"));
     println!("cargo:rerun-if-changed={}", shaders.display());
     println!("cargo:rerun-if-changed={}", out.display());
     println!("cargo:rerun-if-env-changed=DXC");
     let Ok(entries) = std::fs::read_dir(&sources) else {
-        return;
+        return Vec::new();
     };
     let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     files.sort();
@@ -132,6 +145,7 @@ fn replacements() {
     newest_include(&shaders, &mut include);
     let mut compiler: Option<PathBuf> = None;
     let mut failed: Vec<String> = Vec::new();
+    let mut outputs = Vec::new();
     for path in &files {
         let (Some(name), Some(kind)) =
             (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str()))
@@ -148,6 +162,7 @@ fn replacements() {
         let from = modified(path);
         if kind != "hlsl" {
             let to = out.join(format!("{name}.{kind}"));
+            outputs.push(to.clone());
             if modified(&to) < from
                 && let Err(e) = std::fs::copy(path, &to)
             {
@@ -156,6 +171,7 @@ fn replacements() {
             continue;
         }
         let to = out.join(format!("{name}.dxil"));
+        outputs.push(to.clone());
         if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
             continue;
         }
@@ -164,4 +180,5 @@ fn replacements() {
         }
     }
     assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
+    outputs
 }

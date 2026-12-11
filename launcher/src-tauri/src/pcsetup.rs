@@ -18,6 +18,8 @@ use serde::Serialize;
 
 use crate::{config::Config, process::command};
 
+include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {
@@ -246,23 +248,100 @@ fn parse_pagefile(data: &str) -> Pagefile {
     Pagefile::Custom(largest)
 }
 
+fn extract_drive(entry: &str) -> Option<String> {
+    let trimmed = entry.trim().trim_start_matches(r"\??\");
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        Some(format!("{}:", (bytes[0] as char).to_ascii_uppercase()))
+    } else {
+        None
+    }
+}
+
+/// Drives that have a system-managed pagefile according to `PagingFiles` (and
+/// `ExistingPageFiles` when `PagingFiles` uses `?:\pagefile.sys`), falling back
+/// to `sys_drive` when no explicit drive letter is present (#236).
+fn managed_pagefile_drives(paging_files: &str, existing: Option<&str>, sys_drive: &str) -> Vec<String> {
+    let mut drives = Vec::new();
+    let mut saw_auto = false;
+    for entry in paging_files.split("\\0").map(str::trim).filter(|e| !e.is_empty()) {
+        let parts: Vec<&str> = entry.split_whitespace().collect();
+        let sizes: Vec<u64> = parts.iter().skip(1).filter_map(|p| p.parse().ok()).collect();
+        let is_managed = entry.starts_with('?') || sizes.is_empty() || sizes.iter().all(|&s| s == 0);
+        if !is_managed {
+            continue;
+        }
+        if entry.starts_with('?') {
+            saw_auto = true;
+        } else if let Some(d) = extract_drive(entry)
+            && !drives.contains(&d)
+        {
+            drives.push(d);
+        }
+    }
+    if saw_auto
+        && let Some(existing) = existing
+    {
+        for entry in existing.split("\\0").map(str::trim).filter(|e| !e.is_empty()) {
+            if let Some(d) = extract_drive(entry)
+                && !drives.contains(&d)
+            {
+                drives.push(d);
+            }
+        }
+    }
+    if drives.is_empty() {
+        drives.push(extract_drive(sys_drive).unwrap_or_else(|| "C:".to_owned()));
+    }
+    drives
+}
+
 fn check_pagefile(facts: &Facts) -> Check {
     let title = "Windows 虚拟内存";
-    let state = reg_value(MEMORY_KEY, "PagingFiles").map(|d| parse_pagefile(&d));
-    let wanted_mb = ((facts.ram_gb.max(16.0)) * 1024.0) as u64;
+    let raw = reg_value(MEMORY_KEY, "PagingFiles");
+    let state = raw.as_deref().map(parse_pagefile);
+    let ram_mb = (facts.ram_gb.max(0.0) * 1024.0) as u64;
+    let min_commit_mb: u64 = 36 * 1024;
+    let wanted_mb = min_commit_mb.saturating_sub(ram_mb).max(16 * 1024);
+    let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
     match state {
-        Some(Pagefile::Managed) => Check::new("pagefile", title, Status::Ok, "由 Windows 管理。游戏需要更多内存时，系统会自动扩充。"),
-        Some(Pagefile::Custom(mb)) if mb >= wanted_mb.max(16384) => {
+        Some(Pagefile::Managed) => {
+            let existing = reg_value(MEMORY_KEY, "ExistingPageFiles");
+            let drives = managed_pagefile_drives(raw.as_deref().unwrap_or(""), existing.as_deref(), &sys_drive);
+            let best = drives
+                .iter()
+                .filter_map(|d| free_gb(Path::new(&format!("{d}\\"))).map(|free| (d.as_str(), free)))
+                .max_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((drive, free)) = best
+                && free < 20.0
+            {
+                Check::new(
+                    "pagefile",
+                    title,
+                    Status::Warn,
+                    format!(
+                        "已交给 Windows 管理，但 {drive} 仅剩 {free:.1} GB。扩充页面文件约需 20 GB 可用空间，否则游戏可能因系统错误 1455 崩溃。"
+                    ),
+                )
+            } else {
+                Check::new("pagefile", title, Status::Ok, "由 Windows 管理。游戏需要更多内存时，系统会自动扩充。")
+            }
+        }
+        Some(Pagefile::Custom(mb)) if mb >= wanted_mb => {
             Check::new("pagefile", title, Status::Ok, format!("手动设置，上限 {} GB。", mb / 1024))
         }
         Some(Pagefile::Custom(mb)) => Check::new(
             "pagefile",
             title,
             Status::Bad,
-            format!("Custom and small (up to {} GB). Shader preparation and the game can crash with 0xC0000005 / 0xC0000409 when it runs out.", mb / 1024),
+            format!(
+                "手动设置的页面文件偏小（上限 {} GB，提交上限约 {} GB）。达到系统提交上限后，游戏或着色器编译可能因错误 1455 或 0xC0000409 崩溃。",
+                mb / 1024,
+                (ram_mb + mb) / 1024
+            ),
         )
         .fix("交给 Windows 管理", true, true),
-        Some(Pagefile::None) => Check::new("pagefile", title, Status::Bad, "虚拟内存已关闭，游戏内存不足时容易闪退。")
+        Some(Pagefile::None) => Check::new("pagefile", title, Status::Bad, "虚拟内存已关闭，游戏可能因系统错误 1455 崩溃。")
             .fix("交给 Windows 管理", true, true),
         None => Check::new("pagefile", title, Status::Info, "未能读取这项设置。"),
     }
@@ -388,6 +467,116 @@ fn check_game_files(game_dir: &Path) -> Check {
     }
 }
 
+/// Summary of files inside `shader-replace/` compared against VODKA's own shipped list.
+#[derive(Debug, Default)]
+pub struct ShaderPackAudit {
+    pub vodka_files: usize,
+    pub foreign_files: Vec<PathBuf>,
+    pub foreign_dxil: usize,
+    pub has_victory_marker: bool,
+    pub is_source_tree: bool,
+}
+
+/// Resolves the active `shader-replace` directory the same way `process.rs` does.
+pub fn resolve_shader_replace_dir(config: &Config, root: &Path) -> Option<PathBuf> {
+    if !config.paths.shader_replace.as_os_str().is_empty() {
+        return config.paths.shader_replace.is_dir().then(|| config.paths.shader_replace.clone());
+    }
+    let source_shaders = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+    [root.join("shader-replace"), source_shaders]
+        .into_iter()
+        .find(|p| p.is_dir())
+}
+
+/// Audits `dir` for foreign shader-pack files (e.g. Victory/ReVictory or LarpCity packs
+/// mixed into VODKA's `shader-replace/`).
+pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
+    let mut audit = ShaderPackAudit::default();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return audit;
+    };
+    let files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .collect();
+    // Dev checkouts pointing directly at `shaders/replace` contain `.hlsl` sources.
+    if files.iter().any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("hlsl"))) {
+        audit.is_source_tree = true;
+        audit.vodka_files = files.len();
+        return audit;
+    }
+    for path in files {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let lower = name.to_ascii_lowercase();
+        if SHIPPED_SHADERS.binary_search(&lower.as_str()).is_ok() {
+            audit.vodka_files += 1;
+        } else {
+            if lower == ".shader-pack-version" {
+                audit.has_victory_marker = true;
+            }
+            if lower.ends_with(".dxil") {
+                audit.foreign_dxil += 1;
+            }
+            audit.foreign_files.push(path);
+        }
+    }
+    audit.foreign_files.sort();
+    audit
+}
+
+fn check_shader_replace(config: &Config, root: &Path) -> Check {
+    let title = "替换着色器";
+    let Some(dir) = resolve_shader_replace_dir(config, root) else {
+        return Check::new(
+            "shaders",
+            title,
+            Status::Bad,
+            "vodka.exe 旁缺少 shader-replace 文件夹。请将完整的 vodka-win64.zip（含 shader-replace）解压至同一目录。",
+        );
+    };
+    let audit = audit_shader_replace(&dir);
+    if !audit.foreign_files.is_empty() {
+        let n = audit.foreign_files.len();
+        let detail = if audit.has_victory_marker {
+            format!(
+                "shader-replace 中发现 {n} 个外部文件，通过 .shader-pack-version 检测到 Victory / ReVictory 着色器包。外部包的布局不同，可能导致管线缺失或 3D 场景黑屏。"
+            )
+        } else if audit.foreign_dxil > 0 {
+            format!(
+                "shader-replace 中发现 {n} 个无法识别的文件，其中 {} 个为外部 .dxil。混用 Victory、LarpCity 等分支的着色器包可能导致管线缺失或 3D 场景黑屏。",
+                audit.foreign_dxil
+            )
+        } else {
+            format!(
+                "shader-replace 中发现 {n} 个额外文件。清理后仅保留 VODKA 随附的文件。"
+            )
+        };
+        let status = if audit.has_victory_marker || audit.foreign_dxil > 0 {
+            Status::Bad
+        } else {
+            Status::Warn
+        };
+        return Check::new("shaders", title, status, detail).fix("清理外部着色器", false, false);
+    }
+    if audit.vodka_files == 0 && !audit.is_source_tree {
+        return Check::new(
+            "shaders",
+            title,
+            Status::Bad,
+            "shader-replace 文件夹缺少 VODKA 着色器。请从 vodka-win64.zip 重新解压这个文件夹。",
+        );
+    }
+    Check::new(
+        "shaders",
+        title,
+        Status::Ok,
+        format!("检查通过，共 {} 个 VODKA 着色器文件。", audit.vodka_files),
+    )
+}
+
 /// Programs that remap controllers (and can swap or double buttons) and
 /// overlays that hook the game's presentation.
 const REMAPPERS: &[(&str, &str)] = &[
@@ -490,6 +679,7 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks.extend(check_gpu_preference(&facts, exe));
     checks.extend(check_hags(&facts));
     checks.push(check_game_files(&config.paths.game_dir));
+    checks.push(check_shader_replace(config, root));
     checks.push(check_controllers(&procs));
     checks.extend(check_overlays(&procs));
     checks.push(check_memory(&facts, &config.paths.cache_dir));
@@ -528,6 +718,24 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
                 bail!("Windows refused the GPU preference.");
             }
             Ok("vodka.exe now runs on the High performance GPU.".into())
+        }
+        "shaders" => {
+            let dir = resolve_shader_replace_dir(config, root)
+                .context("找不到要清理的 shader-replace 文件夹。")?;
+            let audit = audit_shader_replace(&dir);
+            let mut removed = 0usize;
+            for file in &audit.foreign_files {
+                fs::remove_file(file)
+                    .with_context(|| format!("Removing foreign shader file {}", file.display()))?;
+                removed += 1;
+            }
+            if removed == 0 {
+                Ok("shader-replace 中没有需要清理的外部文件。".into())
+            } else {
+                Ok(format!(
+                    "已从 shader-replace 清理 {removed} 个外部文件。需要时可运行一次「准备着色器」。"
+                ))
+            }
         }
         other => bail!("Nothing to apply for {other}"),
     }
@@ -678,6 +886,17 @@ mod tests {
         assert_eq!(parse_pagefile(r"C:\pagefile.sys 16 4096"), Pagefile::Custom(4096));
         assert_eq!(parse_pagefile(r"C:\pagefile.sys 1024 2048\0D:\pagefile.sys 8192 32768"), Pagefile::Custom(32768));
         assert_eq!(parse_pagefile(""), Pagefile::None);
+        // Issue #236: configured non-C: managed pagefile drive is respected instead of assuming C:.
+        assert_eq!(managed_pagefile_drives(r"g:\pagefile.sys 0 0", None, "C:"), vec!["G:"]);
+        assert_eq!(
+            managed_pagefile_drives(r"C:\pagefile.sys 1024 2048\0G:\pagefile.sys 0 0", None, "C:"),
+            vec!["G:"]
+        );
+        assert_eq!(
+            managed_pagefile_drives(r"?:\pagefile.sys", Some(r"\??\G:\pagefile.sys"), "C:"),
+            vec!["G:"]
+        );
+        assert_eq!(managed_pagefile_drives(r"?:\pagefile.sys", None, "C:"), vec!["C:"]);
     }
 
     #[test]
@@ -718,5 +937,37 @@ mod tests {
         assert!(vodka.join(TITLE).join("saves").join("0009000000000001").is_dir());
         let backups = fs::read_dir(vodka.join(TITLE)).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("saves-backup-")).count();
         assert_eq!(backups, 1);
+    }
+
+    #[test]
+    fn shader_replace_audit_flags_and_removes_foreign_packs() {
+        assert!(!SHIPPED_SHADERS.is_empty(), "build.rs should populate SHIPPED_SHADERS");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("shader-replace");
+        fs::create_dir_all(&dir).unwrap();
+        let shipped = SHIPPED_SHADERS[0];
+        fs::write(dir.join(shipped), b"vodka").unwrap();
+
+        let mut cfg = Config::default();
+        cfg.paths.shader_replace = dir.clone();
+        let clean = check_shader_replace(&cfg, temp.path());
+        assert_eq!(clean.status, Status::Ok);
+        assert!(clean.fix.is_none());
+
+        fs::write(dir.join(".shader-pack-version"), b"1").unwrap();
+        fs::write(dir.join("a53a7977fe762268.compute.dxil"), b"foreign").unwrap();
+        let dirty = check_shader_replace(&cfg, temp.path());
+        assert_eq!(dirty.status, Status::Bad);
+        assert_eq!(dirty.fix, Some("清理外部着色器"));
+        assert!(dirty.detail.contains("Victory"), "{}", dirty.detail);
+
+        let msg = apply("shaders", &cfg, temp.path()).unwrap();
+        assert!(msg.contains("Removed 2"), "{msg}");
+        assert!(dir.join(shipped).is_file(), "VODKA's shipped file must remain");
+        assert!(!dir.join(".shader-pack-version").exists());
+        assert!(!dir.join("a53a7977fe762268.compute.dxil").exists());
+
+        let after = check_shader_replace(&cfg, temp.path());
+        assert_eq!(after.status, Status::Ok);
     }
 }

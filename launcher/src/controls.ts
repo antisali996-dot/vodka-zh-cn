@@ -82,17 +82,6 @@ export const launchFields: LaunchFieldMeta[] = [
     ],
   },
   {
-    key: 'rt',
-    label: '光线追踪（高级）',
-    description:
-      'GTA VI 的光照依赖硬件光追。关闭光追会造成光照异常和泛光过曝，仅适合没有 DXR 的显卡。',
-    control: 'segmented',
-    choices: [
-      ['hardware', 'Hardware'],
-      ['off', 'Off'],
-    ],
-  },
-  {
     key: 'useMfgUnlocker',
     label: '内置 MFG-Unlocker',
     description: '为 RTX 20/30/40 启用 Streamline DLSS 原生帧生成（2×–4×）。',
@@ -150,9 +139,33 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'allowTearing',
+    label: '允许画面撕裂（VRR / 低延迟）',
+    description: '允许 DXGI 以低延迟呈现，支持 G-SYNC / FreeSync。若在非 VRR 或混合显卡屏幕上看到横向撕裂，可关闭此项。',
+    control: 'toggle',
+  },
+  {
+    key: 'vsync',
+    label: '垂直同步（VSync）',
+    description: '让画面呈现与显示器刷新同步（间隔 1），消除撕裂。驱动支持时也适用于 DLSS 帧生成。',
+    control: 'toggle',
+  },
+  {
     key: 'skipIntro',
     label: '跳过开场视频',
     description: '跳过开场标志，直接进入标题画面。',
+    control: 'toggle',
+  },
+  {
+    key: 'weatherFix',
+    label: '动态天气修复（实验性）',
+    description: '修复天气锁定无法解除、季节日程推进和第 0 天预报回绕的问题。默认关闭。',
+    control: 'toggle',
+  },
+  {
+    key: 'asyncCompute',
+    label: '异步计算队列',
+    description: '让计算任务在专用的 D3D12 计算队列上运行，以改善 1% 最低帧率。旧版驱动若出现显卡设备丢失崩溃，可关闭此项。',
     control: 'toggle',
   },
   {
@@ -164,9 +177,9 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'subrenderWorkers',
     label: '渲染线程数',
-    description: '指定并行录制渲染指令的线程数。建议 5 至 8 个。',
+    description: '并行录制渲染指令的线程数，范围为 5 至 8。运行时会限制超出范围的值。',
     control: 'select',
-    choices: pairChoices(...Array.from({ length: 16 }, (_, i) => String(i + 1))),
+    choices: pairChoices('5', '6', '7', '8'),
   },
   {
     key: 'dlssPreset',
@@ -361,6 +374,8 @@ export const graphicsTabFields: string[] = [
   'hdr',
   'resolution',
   'ultrawide',
+  'allowTearing',
+  'vsync',
   'frame_rate',
   'texture_detail',
   'gamma',
@@ -380,6 +395,9 @@ export const postfxFields: string[] = [
   'heat_haze',
 ]
 
+/** World detail & population: lower to cut CPU load in the city (applied live). */
+export const worldFields: string[] = ['draw_scale', 'crowd_density', 'traffic_density']
+
 /** Dedicated Upscaling & Frame Gen tab fields. */
 export const upscalingTabFields: string[] = [
   'upscaler',
@@ -396,12 +414,12 @@ export const upscalingTabFields: string[] = [
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
-export const gameTabLaunchFields: string[] = ['skipIntro']
+export const gameTabLaunchFields: string[] = ['skipIntro', 'weatherFix']
 export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */
 export const advancedEngineFields: string[] = [
-  'rt',
+  'asyncCompute',
   'lazyPipelines',
   'subrenderWorkers',
   'mipBias',
@@ -422,14 +440,14 @@ export const friendlyDescriptions: Record<string, string> = {
   display_mode: '无边框模式铺满屏幕，并可快速 Alt+Tab 切换。窗口模式可拖动。按 Alt+Enter 可切换。',
   hdr: 'HDR10 输出（BT.2020 PQ）。需在 HDR 显示器上开启 Windows HDR，否则使用 SDR。下次启动时生效。',
   resolution: '输出分辨率。',
-  frame_rate: '基础渲染帧率的上限。',
-  upscaler: '以较低的内部分辨率渲染，再用 DLSS 或 FSR 放大。',
+  frame_rate: '基础渲染帧率上限，可选 20、30、40 或 60 FPS。',
+  upscaler: '以较低的内部分辨率渲染，再用 DLSS、FSR 或 XeSS 放大。',
   upscaler_mode: '质量越高，实际渲染的像素越多。性能模式可提高帧率。原生 / DLAA 以全分辨率渲染，仅在 Series X 预设可用，显存占用也更高。',
   ray_reconstruction: '用 DLSS 光线重建（预设 F）替换默认光追降噪。需要在运行库中安装 nvngx_dlssd.dll。',
   upscaler_sharpening: '超分辨率之后的锐化强度。DLSS 支持 RCAS 和 CAS，FSR 使用内置 RCAS。',
   upscaler_sharpener: 'DLSS 锐化滤镜。RCAS 可减轻边缘光晕和光追颗粒感，CAS 可增强局部对比度。',
-  frame_generation: '在实际渲染帧之间插入生成帧，使画面运动更流畅。',
-  frame_generator: 'DLSS 通过 NVIDIA Streamline 工作。FSR 可用于不同厂商的显卡。',
+  frame_generation: '在实际渲染帧之间插帧。FSR 支持 2×，XeSS 在 NVIDIA / AMD 上支持 2×，在 Intel Arc 上最高支持 4×。',
+  frame_generator: 'DLSS 通过 NVIDIA Streamline 支持 2× 至 4×。FSR 支持 2×。XeSS 在 NVIDIA / AMD 上支持 2×，在 Intel Arc 上最高支持 4×。',
   reflex: '降低操作延迟，开启 DLSS 帧生成时尤其有用。',
   texture_detail: '降低纹理细节可节省显存，适用于 8 GB 显卡。',
   motion_blur: '控制镜头和物体的动态模糊。',
@@ -438,6 +456,9 @@ export const friendlyDescriptions: Record<string, string> = {
   aim_vignette: '实验选项（游戏 1.0.2.1）。关闭后可移除瞄准或高速驾驶时的额外暗角。',
   dark_edges: '实验选项。关闭后可减轻屏幕边缘的阴影，出现块状瑕疵时可重新开启。',
   heat_haze: '实验选项。关闭后可跳过热浪扭曲，保留天空和大气效果。',
+  draw_scale: '实时调整物体和草地的绘制距离。低于 100% 可减少城区的 CPU 绘制调用。',
+  crowd_density: '实时调整生成的行人数量。降低密度可减少 CPU 的 AI 运算和绘制负载。',
+  traffic_density: '实时调整道路车辆和停放车辆数量。降低密度可减少 CPU 的模拟和绘制负载。',
   gamma: '显示亮度曲线。自动使用主机默认值（2.40）。',
 }
 
@@ -445,6 +466,8 @@ export interface SegmentedOption {
   value: string
   label: string
   matches?: string[]
+  disabled?: boolean
+  title?: string
 }
 
 export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
@@ -458,6 +481,7 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   ],
   frame_rate: [
     { value: 'default', label: '自动' },
+    { value: '20', label: '20' },
     { value: '30', label: '30' },
     { value: '40', label: '40' },
     { value: '60', label: '60' },
@@ -467,6 +491,7 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'off', label: '关闭' },
     { value: 'dlss', label: 'DLSS' },
     { value: 'fsr', label: 'FSR' },
+    { value: 'xess', label: 'XeSS' },
   ],
   ray_reconstruction: [
     { value: 'off', label: '关闭', matches: ['default', 'off'] },
@@ -486,6 +511,7 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'default', label: '自动' },
     { value: 'dlss', label: 'DLSS' },
     { value: 'fsr', label: 'FSR' },
+    { value: 'xess', label: 'XeSS' },
   ],
   reflex: [
     { value: 'default', label: '自动' },
@@ -544,6 +570,7 @@ export const runtimeHighlights: Record<string, string> = {
   'dlss-rr': 'RTX Ray Reconstruction',
   'dlss-int8': 'RTX 20/30 INT8 Acceleration',
   fsr: 'Universal FSR',
+  xess: 'Intel XeSS 超分辨率与帧生成',
   streamline: 'DLSS Frame Gen + Reflex',
   mfg: 'RTX 20/30/40 DLSS FG Unlocker',
 }

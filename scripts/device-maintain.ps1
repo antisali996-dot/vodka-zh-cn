@@ -46,30 +46,19 @@ if (!$DeployBuilt) {
     $features = rustc "+$toolchain" --print cfg -C target-cpu=native
     if ($LASTEXITCODE -or $features -notcontains 'target_feature="avx2"') { throw 'Rust 本机目标未启用 AVX2。' }
 
-    # Reuse the verified v0.4.15 release shader objects only for its exact shader sources.
-    # Upstream shader changes always go through DXC.
-    $changedShaders = git -C $project diff --name-only 7c48fd881afb6aaca5a5056d15de48be23c5f0e1 HEAD -- shaders
-    if ($LASTEXITCODE) { throw '无法核对着色器源码版本。' }
-    $shaderOut = Join-Path $project 'target\shader-replace'
-    $zip = Join-Path $install 'vodka-v0.4.15-win64.zip'
-    if (!$changedShaders -and (Test-Path -LiteralPath $zip) -and
-        (Get-FileHash -LiteralPath $zip).Hash -eq 'D28C5B079406CD8A0D933FDBE1C2E3A8FA865BC2C17D693F932375CEC6DD6AC0') {
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        New-Item -ItemType Directory -Path $shaderOut -Force | Out-Null
-        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
-        try {
-            foreach ($entry in $archive.Entries) {
-                $name = $entry.FullName.Replace('\','/')
-                if ($name -notmatch '^shader-replace/[0-9a-f]{16}\.(compute|mesh|vertex|pixel)\.dxil$') { continue }
-                $path = Join-Path $shaderOut ([IO.Path]::GetFileName($name))
-                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$path,$true)
-                [IO.File]::SetLastWriteTimeUtc($path,[DateTime]::UtcNow)
-            }
-        } finally { $archive.Dispose() }
-    } elseif ($changedShaders -and (Test-Path -LiteralPath $shaderOut)) {
-        # Rebuild replacement shaders when the current branch differs from the pinned bundle.
-        Get-ChildItem -LiteralPath $shaderOut -Filter '*.dxil' -File | Where-Object Name -Match '^[0-9a-f]{16}\.' | Remove-Item
+    # Build only the active source list with local DXC, even when old outputs are newer.
+    $shaderBaseline = '901ec6ca149c3440dbd732abfc98f64d00438ffe'
+    $changedShaders = git -C $project diff --name-only $shaderBaseline HEAD -- shaders
+    if ($LASTEXITCODE) { throw '无法核对 v0.5.4 着色器基线。' }
+    if ($changedShaders) { Write-Host "以下着色器源码偏离 v0.5.4，将一并用 DXC 编译：$($changedShaders -join ', ')" }
+    $shaderOut = Join-Path $build 'shader-replace'
+    $env:VODKA_DEVICE_SHADER_OUT = $shaderOut
+    if (Test-Path -LiteralPath $shaderOut -PathType Container) {
+        Get-ChildItem -LiteralPath $shaderOut -File |
+            Where-Object Name -Match '^[0-9a-f]{16}\.(compute|mesh|vertex|pixel)\.(dxil|views|interface)$' |
+            Remove-Item
     }
+    $env:VODKA_DEVICE_EMBED_SHADERS = '1'
     if (!$env:DXC) {
         $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue).KitsRoot10
         if ($kits) {
@@ -138,6 +127,12 @@ if (!$DeployBuilt) {
         if ($LASTEXITCODE) { throw '本机内核编译失败。' }
     } finally { Pop-Location }
 
+    $expectedShaders = @(Get-ChildItem -LiteralPath (Join-Path $project 'shaders/replace') -Filter '*.hlsl' -File)
+    foreach ($shader in $expectedShaders) {
+        $output = Get-Item -LiteralPath (Join-Path $shaderOut ($shader.BaseName + '.dxil'))
+        if ($output.Length -le 0) { throw "DXC 输出为空 $($shader.Name)" }
+    }
+
     $env:RUSTFLAGS = '-C target-cpu=native'
     $env:CARGO_TARGET_DIR = Join-Path $build 'launcher'
     $launcher = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc\release\larp-launcher.exe'
@@ -159,7 +154,7 @@ if (!$DeployBuilt) {
         }
     }
     [ordered]@{
-        revision=$revision; buildId=$id; core=$core; launcher=$launcher
+        revision=$revision; buildId=$id; core=$core; launcher=$launcher; shaderCount=$expectedShaders.Count
         coreSha256=(Get-FileHash -LiteralPath $core).Hash
         launcherSha256=(Get-FileHash -LiteralPath $launcher).Hash
     } | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding utf8NoBOM

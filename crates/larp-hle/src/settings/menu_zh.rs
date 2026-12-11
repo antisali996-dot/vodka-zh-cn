@@ -3,6 +3,9 @@
 pub(super) fn label<'a>(key: &str, fallback: &'a str) -> &'a str {
     match key {
         "resolution" => "分辨率",
+        "draw_scale" => "绘制距离",
+        "crowd_density" => "人群密度",
+        "traffic_density" => "车流密度",
         "frame_rate" => "帧率上限",
         "upscaler" => "超分辨率",
         "upscaler_mode" => "超分模式",
@@ -116,12 +119,15 @@ pub(super) fn label<'a>(key: &str, fallback: &'a str) -> &'a str {
 pub(super) fn about<'a>(key: &str, fallback: &'a str) -> &'a str {
     match key {
         "resolution" => "游戏渲染输出尺寸：包含窗口、后台缓冲区及按输出缩放的渲染目标。",
-        "frame_rate" => "游戏目标每秒帧数：决定请求的帧间隔与游戏时钟最小步长。",
-        "upscaler" => "画面超分辨率技术：NVIDIA DLSS 或 AMD FSR（支持 FSR 4 则用 FSR 4，否则 FSR 3.1），替代游戏自带超分（关闭）。",
+        "draw_scale" => "实时调整物体和草地的绘制距离。低于 100% 会更早剔除小物体，减少 CPU 绘制调用。",
+        "crowd_density" => "实时调整环境和场景中的行人数量（0% 至 150%），降低密度可减轻 CPU 负载。适用于游戏 1.0.2.1。",
+        "traffic_density" => "实时调整道路车辆和停放车辆数量（0% 至 150%），降低密度可减轻 CPU 负载。适用于游戏 1.0.2.1。",
+        "frame_rate" => "基础渲染帧率上限，可选 20、30、40 或 60 FPS。",
+        "upscaler" => "画面超分辨率技术：NVIDIA DLSS、AMD FSR 或 Intel XeSS，替代游戏自带超分（关闭）。",
         "upscaler_mode" => "开启 DLSS/FSR 时的渲染比例：质量 0.667、平衡 0.58、性能 0.5、超级性能 0.333（按 16 像素对齐）。",
         "upscaler_sharpening" => "超分画面的锐化：FSR 使用自带 RCAS，DLSS 使用 NVIDIA Image Scaling，游戏自带超分下不启用。",
-        "frame_generation" => "在实际渲染的画面之间插入生成帧。倍率越高，插入的帧越多。",
-        "frame_generator" => "选择 DLSS 或 FSR 插帧，可以与不同的超分辨率模式搭配。",
+        "frame_generation" => "在实际渲染帧之间插帧（2× 至 4×），需要开启 DLSS、FSR 或 XeSS 超分辨率。",
+        "frame_generator" => "选择 DLSS、FSR 或 XeSS 插帧。FSR 仅支持 2×；XeSS 在 NVIDIA / AMD 上支持 2×，在 Intel Arc 上最高支持 4×。切换 XeSS 后重启生效。",
         "reflex" => "驱动尽量延迟每帧游戏逻辑以降低手柄延迟；增强模式还会锁定显卡高频。仅限 NVIDIA 显卡。",
         "texture_detail" => "将流式纹理整体降低 1 或 2 级：每降 1 级可节省约四分之三的近景显存占用，适合显存吃紧时使用（见 F9 面板 VRAM）。",
         "first_person" => "切换第一人称视角。也可以按 F7 切换。",

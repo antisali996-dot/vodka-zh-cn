@@ -96,6 +96,28 @@ pub(crate) fn run_nvprofile_elevated(_exe: &Path, _root: &Path) -> bool {
     false
 }
 
+/// Warns in the launcher console before Play / Prepare Shaders when foreign
+/// files (such as Victory/ReVictory or LarpCity shader packs) are mixed into
+/// VODKA's `shader-replace/` folder.
+fn warn_foreign_shaders(config: &Config, root: &Path, output: &mut Output) {
+    let Some(dir) = crate::pcsetup::resolve_shader_replace_dir(config, root) else {
+        return;
+    };
+    let audit = crate::pcsetup::audit_shader_replace(&dir);
+    if audit.foreign_files.is_empty() {
+        return;
+    }
+    let marker = if audit.has_victory_marker {
+        "（检测到 Victory / ReVictory 着色器包）"
+    } else {
+        ""
+    };
+    output.note(&format!(
+        "警告：shader-replace 中有 {} 个外部文件{marker}，可能导致管线缺失或 3D 场景黑屏。可在「电脑检查 → 清理外部着色器」处理。",
+        audit.foreign_files.len(),
+    ));
+}
+
 /// Silently ensures the NVIDIA driver shader-heap profile is registered for
 /// `vodka.exe` before launching Play; prompts UAC once only when exit code 2
 /// indicates the profile needs administrator privileges to be created/updated.
@@ -293,6 +315,55 @@ fn overlay_theme_env(theme: &config::Theme) -> String {
     parts.join(";")
 }
 
+/// The `LARP_*` variables `prepare_command` sets (or leaves unset on purpose) from the
+/// launcher's settings. The settings page's own launch keys (`SETTINGS` entries with an `env`,
+/// such as `LARP_RESOLUTION`) are managed too, through [`is_managed_larp_env`].
+const MANAGED_LARP_ENV_KEYS: &[&str] = &[
+    "LARP_LOG",
+    "LARP_GAME_DIR",
+    "LARP_CACHE_DIR",
+    "LARP_SHADER_REPLACE",
+    "LARP_DATA_DIR",
+    "LARP_DLSS_PATH",
+    "LARP_FSR_PATH",
+    "LARP_XESS_PATH",
+    "LARP_STREAMLINE_DIR",
+    "LARP_MNK_BINDINGS",
+    "LARP_OVERLAY_THEME",
+    "LARP_XESS_FG",
+    "LARP_MFG_UNLOCKER",
+    "LARP_DLSS_PRESET",
+    "LARP_DLSS_INT8",
+    "LARP_DLSS_INT8_DIR",
+    "LARP_OWNED",
+    "LARP_RT",
+    "LARP_SUBRENDER_WORKERS",
+    "LARP_LAZY_PIPELINES",
+    "LARP_PERF_OVERLAY",
+    "LARP_ULTRAWIDE",
+    "LARP_NO_TEARING",
+    "LARP_VSYNC",
+    "LARP_ASYNC_COMPUTE",
+    "LARP_WEATHER_FIX",
+    "LARP_DS_TRIGGERS",
+    "LARP_DS_HAPTICS",
+    "LARP_DS_TRIGGER_STRENGTH",
+    "LARP_DS_LIGHTBAR",
+    "LARP_MIP_BIAS",
+    "LARP_DSTORAGE_CACHE_GB",
+];
+
+/// A `LARP_*` variable (its name in upper case) the launcher owns: cleared before each launch
+/// so a value from an earlier run or the launcher's own environment cannot leak into this one.
+/// Any other `LARP_*` variable is a user's diagnostic or tuning override and passes through.
+fn is_managed_larp_env(upper_name: &str) -> bool {
+    MANAGED_LARP_ENV_KEYS.contains(&upper_name)
+        || SETTINGS
+            .iter()
+            .filter_map(|def| def.env)
+            .any(|key| key.eq_ignore_ascii_case(upper_name))
+}
+
 fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> {
     let paths = &config.paths;
     ensure!(
@@ -306,9 +377,11 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
+    // Clear only the launcher's own `LARP_*` keys: user overrides such as
+    // `LARP_PIPELINE_WORKERS` or `LARP_RT_FAST_TRACE` reach the game (#57, #66).
     for (key, _) in std::env::vars_os() {
         let name = key.to_string_lossy().to_ascii_uppercase();
-        if name.starts_with("LARP_") {
+        if is_managed_larp_env(&name) {
             child.env_remove(key);
         }
     }
@@ -362,11 +435,15 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         "amd_fidelityfx_loader_dx12.dll",
     )
     .unwrap_or_else(|| root.join("fsr"));
+    let xess_dir = resolve_runtime_dir(root, &paths.game_dir, "xess", "libxess.dll")
+        .or_else(|| resolve_runtime_dir(root, &paths.game_dir, "xess", "libxess_fg.dll"))
+        .unwrap_or_else(|| root.join("xess"));
     let streamline_dir =
         resolve_runtime_dir(root, &paths.game_dir, "streamline", "sl.interposer.dll");
     child
         .env("LARP_DLSS_PATH", dlss_dir)
-        .env("LARP_FSR_PATH", fsr_dir);
+        .env("LARP_FSR_PATH", fsr_dir)
+        .env("LARP_XESS_PATH", &xess_dir);
     if let Some(ref dir) = streamline_dir {
         child.env("LARP_STREAMLINE_DIR", dir);
     }
@@ -395,7 +472,25 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     child.env("LARP_OVERLAY_THEME", overlay_theme_env(&config.theme));
 
     let launch = &config.launch;
-    if let Some(mfg) = resolve_mfg_unlocker(root, &paths.game_dir, launch, streamline_dir.is_some())?
+    let saved_settings = crate::settings::load(&paths.data_dir).unwrap_or_default();
+    let xess_fg_mult = if saved_settings
+        .get("frame_generator")
+        .map(String::as_str)
+        == Some("xess")
+    {
+        match saved_settings.get("frame_generation").map(String::as_str) {
+            Some("2x") => Some("2"),
+            Some("3x") => Some("3"),
+            Some("4x") => Some("4"),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if let Some(mult) = xess_fg_mult {
+        child.env("LARP_XESS_FG", mult);
+    } else if let Some(mfg) =
+        resolve_mfg_unlocker(root, &paths.game_dir, launch, streamline_dir.is_some())?
     {
         child.env("LARP_MFG_UNLOCKER", mfg);
         // VODKA already configures the unlocker: keep its first-launch menu closed.
@@ -433,7 +528,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     }
 
     child
-        .env("LARP_RT", &launch.rt)
+        .env("LARP_RT", "hardware")
         .env(
             "LARP_SUBRENDER_WORKERS",
             launch.subrender_workers.to_string(),
@@ -447,6 +542,18 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
             if launch.perf_overlay { "1" } else { "0" },
         )
         .env("LARP_ULTRAWIDE", if launch.ultrawide { "1" } else { "0" });
+    if !launch.allow_tearing {
+        child.env("LARP_NO_TEARING", "1");
+    }
+    if launch.vsync {
+        child.env("LARP_VSYNC", "1");
+    }
+    if !launch.async_compute {
+        child.env("LARP_ASYNC_COMPUTE", "0");
+    }
+    if launch.weather_fix {
+        child.env("LARP_WEATHER_FIX", "1");
+    }
     // DualSense: left unset when on, so they turn on only while a PlayStation
     // pad is connected (`1` would force the PS5 rumble curve on Xbox pads too).
     if !launch.ds_triggers {
@@ -559,12 +666,9 @@ impl Output {
         for line in lines {
             let _ = writeln!(self.log, "[{}] {}", line.source, line.text);
         }
-        // Skip WebView2 IPC wakeups during Play while the launcher window is minimized;
-        // every line is already persisted to logs/launcher.log.
+        // Disk logging continues when the WebView is minimized during Play.
         let suppress_ui = self.status.kind == Kind::Play
-            && self
-                .app
-                .get_webview_window("main")
+            && self.app.get_webview_window("main")
                 .is_some_and(|window| window.is_minimized().unwrap_or(false));
         if !suppress_ui {
             let _ = self.app.emit("process-log", lines);
@@ -694,9 +798,11 @@ impl Runner {
         let kind = output.status.kind;
         match kind {
             Kind::Play => {
+                warn_foreign_shaders(config, root, output);
                 ensure_nvprofile(&config.paths.larp_exe, root, output);
             }
             Kind::Shaders => {
+                warn_foreign_shaders(config, root, output);
                 first
                     .arg("prepare-shaders")
                     .arg(&config.paths.game_dir)
@@ -907,12 +1013,20 @@ fn diagnose_exit_code(kind: Kind, code: Option<i32>, crash_tail: &str) -> String
     };
     let hex = raw as u32;
     let lower = crash_tail.to_ascii_lowercase();
+    if lower.contains("os error 1455")
+        || lower.contains("paging file is too small")
+        || lower.contains("llvm error: out of memory")
+    {
+        return "Windows ran out of virtual memory / pagefile (os error 1455): Your Windows commit limit was exhausted. Set Windows pagefile to System Managed in PC Setup (with 20+ GB free on your Windows drive), close heavy background apps, and restart Windows.".into();
+    }
     match hex {
         0xC000_0005 if kind == Kind::Shaders => {
             "Shader preparation crashed (0xC0000005). Click Prepare Shaders again: finished shaders are kept, so it continues where it stopped. If it keeps crashing, update your GPU driver, set your Windows pagefile to System Managed, and close other heavy apps.".into()
         }
         0xC000_0005 => {
-            if lower.contains("amdxc64.dll") {
+            if lower.contains("+0x2215c35") || lower.contains("+0x23cf683") {
+                "30-Second Hang Watchdog (0xC0000005): A game frame or shader/pipeline compile stalled for over 30s. Click Play again — compiled shaders are already saved. If it happens mid-game, close heavy background apps and check crashes.log.".into()
+            } else if lower.contains("amdxc64.dll") {
                 "Crash (0xC0000005 in AMD shader compiler): Update your AMD Radeon driver, delete the cache folder, and try Series S.".into()
             } else if lower.contains("nvwgf2umx.dll") || lower.contains("sl.interposer") || lower.contains("mfgunlocker") {
                 "Crash (0xC0000005 in NVIDIA / Frame Gen driver): Try turning off Built-in MFG-Unlocker or Frame Generation, and update your NVIDIA driver.".into()
@@ -979,6 +1093,8 @@ fn diagnose_cpp_exception(kind: Kind, crash_tail: &str) -> String {
     message.push_str(". ");
     let hint = if lower.contains("887a0005") || lower.contains("887a0006") || lower.contains("887a0007") {
         "The GPU driver reset: run Apply NVIDIA Profile in Settings -> Advanced, use Series S on 8 GB cards, and close browsers and overlays."
+    } else if lower.contains("d3d12 xdxr error") || lower.contains("887e0003") {
+        "D3D12 / Agility SDK initialization failed: open Runtimes -> verify Direct3D 12 Agility SDK, set vodka.exe to High Performance NVIDIA GPU in Windows Graphics Settings, and close overlays (RivaTuner/MSI Afterburner)."
     } else if lower.contains("8007000e") || lower.contains("bad_alloc") || lower.contains("out of memory") {
         "Windows ran out of memory: set your pagefile to System Managed and close other heavy apps."
     } else if lower.contains("sl.") || lower.contains("mfgunlocker") || lower.contains("nvngx") {
@@ -1116,5 +1232,108 @@ mod tests {
             resolve_mfg_unlocker(&root, &game, &launch, true).unwrap(),
             None
         );
+    }
+
+    /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later
+    /// without adding it to [`MANAGED_LARP_ENV_KEYS`] fails this test.
+    fn prepare_command_literal_keys() -> Vec<String> {
+        let source = include_str!("process.rs");
+        let start = source.find("fn prepare_command(").expect("prepare_command in process.rs");
+        // (up to its closing brace, the first line that is only `}`, whatever the line endings)
+        let mut keys = Vec::new();
+        let mut closed = false;
+        for line in source[start..].lines() {
+            if line.trim_end() == "}" {
+                closed = true;
+                break;
+            }
+            let mut rest = line;
+            while let Some(at) = rest.find("\"LARP_") {
+                let tail = &rest[at + 1..];
+                let end = tail.find('"').expect("closing quote");
+                keys.push(tail[..end].to_owned());
+                rest = &tail[end + 1..];
+            }
+        }
+        assert!(closed, "end of prepare_command");
+        keys
+    }
+
+    #[test]
+    fn every_key_prepare_command_sets_is_managed() {
+        let literals = prepare_command_literal_keys();
+        // (a sanity check that the scan found the body: these are set on every launch)
+        for key in ["LARP_LOG", "LARP_GAME_DIR", "LARP_RT", "LARP_NO_TEARING", "LARP_XESS_FG", "LARP_XESS_PATH"] {
+            assert!(literals.iter().any(|k| k == key), "{key} not found in prepare_command");
+        }
+        for key in &literals {
+            assert!(is_managed_larp_env(key), "{key} is set by prepare_command but not managed");
+        }
+        for def in SETTINGS {
+            if let Some(key) = def.env {
+                assert!(is_managed_larp_env(&key.to_ascii_uppercase()), "SETTINGS env key {key} not managed");
+            }
+        }
+
+        // And what a launch with every optional key turned on really sets.
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("launcher");
+        let game = temp.path().join("game");
+        let runtime = game.join("bin").join("dlss-int8");
+        fs::create_dir_all(&runtime).unwrap();
+        fs::write(runtime.join("dlssg_sm86.dll"), b"marker").unwrap();
+        fs::write(game.join(GAME_EXE), b"exe").unwrap();
+        let mut config = Config {
+            paths: config::Paths {
+                game_dir: game,
+                larp_exe: root.join("vodka.exe"),
+                data_dir: temp.path().join("data"),
+                cache_dir: temp.path().join("cache"),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let launch = &mut config.launch;
+        launch.resolution = "1920x1080".into();
+        launch.dlss_preset = "k".into();
+        launch.dlss_int8 = "m-int8".into();
+        launch.ultimate_edition = true;
+        launch.allow_tearing = false;
+        launch.ds_triggers = false;
+        launch.ds_haptics = false;
+        launch.ds_trigger_strength = "weak".into();
+        launch.ds_lightbar = "off".into();
+        launch.mip_bias = Some(-0.5);
+        launch.dstorage_cache_gb = Some(4);
+        let child = prepare_command(&config, &root, Kind::Play).unwrap();
+        let set: Vec<String> = child
+            .get_envs()
+            .filter(|(_, value)| value.is_some())
+            .map(|(key, _)| key.to_string_lossy().to_ascii_uppercase())
+            .filter(|key| key.starts_with("LARP_"))
+            .collect();
+        for key in ["LARP_RESOLUTION", "LARP_NO_TEARING", "LARP_MIP_BIAS", "LARP_DSTORAGE_CACHE_GB"] {
+            assert!(set.iter().any(|k| k == key), "{key} not set by the test launch");
+        }
+        for key in &set {
+            assert!(is_managed_larp_env(key), "{key} is set by prepare_command but not managed");
+        }
+    }
+
+    #[test]
+    fn unmanaged_larp_overrides_pass_through() {
+        for key in [
+            "LARP_PIPELINE_WORKERS",
+            "LARP_SL_BUFFERS",
+            "LARP_RT_FAST_TRACE",
+            "LARP_SLFG_NO_CAMERA",
+            "LARP_SHADER_OPT",
+            "LARP_NO_MODS",
+        ] {
+            assert!(!is_managed_larp_env(key), "{key} is a user override and must not be cleared");
+        }
+        // (a managed key matches whatever case the variable was set in)
+        assert!(is_managed_larp_env("LARP_RESOLUTION"));
+        assert!(is_managed_larp_env("LARP_CACHE_DIR"));
     }
 }
