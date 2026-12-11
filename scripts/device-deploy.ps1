@@ -226,7 +226,10 @@ function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice
                     Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop
                     break
                 } catch {
-                    if ($attempt -eq 10) { throw }
+                    if ($attempt -eq 10) {
+                        Write-Warning "临时自检目录暂被系统占用，已跳过删除（不影响部署，稍后可清理）: $resolved ($($_.Exception.Message))"
+                        break
+                    }
                     Start-Sleep -Seconds 1
                 }
             }
