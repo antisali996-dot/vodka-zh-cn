@@ -85,7 +85,7 @@ if (!$DeployBuilt) {
         Get-ChildItem -LiteralPath $pgoRaw -Filter '*.profraw' -File -ErrorAction SilentlyContinue | Remove-Item -Force
         $env:CARGO_PROFILE_RELEASE_LTO = 'thin'
         $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
-        $env:RUSTFLAGS = "-C target-cpu=native -C profile-generate=$pgoRaw --cfg pgo_collect"
+        $env:RUSTFLAGS = "-C target-cpu=native -C profile-generate=$pgoRaw -C llvm-args=-instrprof-atomic-counter-update-all --cfg pgo_collect"
         $env:CARGO_TARGET_DIR = Join-Path $build 'core-pgo-gen'
         $core = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc\release\vodka.exe'
         Push-Location $project
