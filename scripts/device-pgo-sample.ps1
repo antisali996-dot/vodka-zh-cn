@@ -12,6 +12,9 @@ if (!(Test-Path -LiteralPath $collectMarker -PathType Leaf)) {
 }
 
 $collect = Get-Content -LiteralPath $collectMarker -Raw | ConvertFrom-Json
+$project = Split-Path -Parent $PSScriptRoot
+git -C $project diff --quiet $collect.revision HEAD -- apps crates launcher shaders .cargo Cargo.toml Cargo.lock rust-toolchain.toml
+if ($LASTEXITCODE) { throw 'PGO 采样版与当前维护源码不符，请重新编译 -PgoCollect。' }
 if (!(Test-Path -LiteralPath $collect.core -PathType Leaf)) {
     throw "找不到 PGO 采样版内核：$($collect.core)"
 }
@@ -27,7 +30,7 @@ New-Item -ItemType Directory -Path $collect.rawDir -Force | Out-Null
 $runtime = Join-Path $pgoDir 'runtime'
 New-Item -ItemType Directory -Path $runtime -Force | Out-Null
 Copy-Item -LiteralPath $collect.core -Destination (Join-Path $runtime 'vodka.exe') -Force
-foreach ($name in 'D3D12','dlss','streamline','mfg','fsr','SDL3.dll','RTX40MFG-UI.ini','RTX40MFG-UI-layout.ini') {
+foreach ($name in 'D3D12','dlss','dlss-int8','streamline','mfg','fsr','xess','SDL3.dll','RTX40MFG-UI.ini','RTX40MFG-UI-layout.ini') {
     $src = Join-Path $install $name
     if (Test-Path -LiteralPath $src) {
         Copy-Item -LiteralPath $src -Destination $runtime -Recurse -Force
@@ -50,15 +53,21 @@ foreach ($opt in @(@('streamBudget','--stream-budget'), @('cardBudget','--card-b
 $info.ArgumentList.Add('--')
 if ($config.launch.skipIntro) { $info.ArgumentList.Add('-skipToIIS') }
 
+$shaderDir = $config.paths.shaderReplace
+$standardShaders = Join-Path $install 'shader-replace'
+if (!$shaderDir -or ([IO.Path]::GetFullPath($shaderDir).TrimEnd('\') -eq $standardShaders)) {
+    $shaderDir = Join-Path $runtime 'shader-replace'
+}
 $vars = @{
     LARP_GAME_DIR          = $config.paths.gameDir
     LARP_CACHE_DIR         = $config.paths.cacheDir
     LARP_DATA_DIR          = $config.paths.dataDir
-    LARP_SHADER_REPLACE    = $config.paths.shaderReplace
+    LARP_SHADER_REPLACE    = $shaderDir
     LARP_MNK_BINDINGS      = $config.paths.bindings
     LARP_MODS_DIR          = (Join-Path $install 'mods')
     LARP_DLSS_PATH         = (Join-Path $runtime 'dlss')
     LARP_FSR_PATH          = (Join-Path $runtime 'fsr')
+    LARP_XESS_PATH         = (Join-Path $runtime 'xess')
     LARP_STREAMLINE_DIR    = (Join-Path $runtime 'streamline')
     LARP_RESOLUTION        = $config.launch.resolution
     LARP_RT                = $config.launch.rt
@@ -77,6 +86,10 @@ if ($config.launch.useMfgUnlocker) {
     $mfg = Join-Path $runtime 'mfg\MFGUnlocker.dll'
     if (Test-Path -LiteralPath $mfg -PathType Leaf) { $vars.LARP_MFG_UNLOCKER = $mfg }
 }
+if ($false -eq $config.launch.allowTearing) { $vars.LARP_NO_TEARING = '1' }
+if ($config.launch.vsync) { $vars.LARP_VSYNC = '1' }
+if ($false -eq $config.launch.asyncCompute) { $vars.LARP_ASYNC_COMPUTE = '0' }
+if ($config.launch.weatherFix) { $vars.LARP_WEATHER_FIX = '1' }
 if (!$config.launch.dsTriggers) { $vars.LARP_DS_TRIGGERS = '0' }
 if (!$config.launch.dsHaptics) { $vars.LARP_DS_HAPTICS = '0' }
 if ($config.launch.dsTriggerStrength -in @('strong','medium','weak','off')) {
