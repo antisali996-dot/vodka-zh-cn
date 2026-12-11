@@ -194,8 +194,18 @@ function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice
                 if ($log -match 'dstorage store: new[^\r\n]*emptied_mb=(?!0\b)\d+') {
                     throw '新内核会使现有 DirectStorage 缓存失效，禁止部署到原目录。'
                 }
-                $success = $log -match 'swap chain: presenting to a window' -and
-                    (!$expectEmbedded -or $log -match "embedded device shader replacements loaded usable=$($Manifest.shaderCount)\b") -and
+                $shaderPackOK = !$expectEmbedded
+                if ($expectEmbedded) {
+                    $embedded = [regex]::Match($log,'embedded device shader replacements loaded usable=(\d+)')
+                    if ($embedded.Success) {
+                        $retired = [regex]::Matches($log,'shader replacement [0-9a-f]{16}\.(compute|mesh|vertex|pixel)\.dxil is retired').Count
+                        if (([int]$embedded.Groups[1].Value + $retired) -ne $Manifest.shaderCount) {
+                            throw '内置替换着色器校验失败：可用与已退役的 DXIL 合计和构建清单不符。'
+                        }
+                        $shaderPackOK = $true
+                    }
+                }
+                $success = $log -match 'swap chain: presenting to a window' -and $shaderPackOK -and
                     (!$requireDevice -or ($log -match 'background worker on E cores role="pipeline-compile"' -and
                         $log -match 'background worker on E cores role="dstorage-cache"')) -and
                     [regex]::Matches($log,'\b[0-9.]+ fps, [0-9.]+ ms/frame').Count -ge 2
