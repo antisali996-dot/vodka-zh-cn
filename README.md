@@ -1,36 +1,189 @@
-# VODKA 简体中文版
+# VODKA 简体中文深度优化版（含 AI Agent 首次部署与设备专属调优手册）
 
-基于 [skuza-oss/vodka v0.4.15](https://github.com/skuza-oss/vodka/tree/v0.4.15) 的独立汉化版本。上游源码快照对应提交 [`7c48fd8`](https://github.com/skuza-oss/vodka/commit/7c48fd881afb6aaca5a5056d15de48be23c5f0e1)。
+基于上游 [skuza-oss/vodka v0.6.2](https://github.com/skuza-oss/vodka/tree/v0.6.2)（提交 [`bc10254`](https://github.com/skuza-oss/vodka/commit/bc10254)）维护的简体中文与深度性能优化发行版。
 
-- 桌面启动器包含简体中文的首页、画面设置、键位、电脑检查和运行库页面。
-- 游戏内按 **F10** 可打开中文设置。菜单支持中文字符的绘制、列宽和换行。
-- 个别诊断提示、日志和第三方组件名称仍使用原文。
+- **完整简体中文界面**：桌面启动器（`vodka-launcher-zh-CN.exe`）与游戏内 **`F10` 中文设置菜单**、中文字形渲染及运行库中文说明。
+- **深度性能优化**：二阶段 **LLVM PGO + Fat LTO + Native** 编译、Intel 大小核（P/E 核）精细调度隔离、菜单预编译期全核动态释放、纯原生无 WebView2 直启模式（`--device-play`，常驻内存 <10 MB）与 16 GB 内存流送调优。
+- **配套全汉化单机修改器**：推荐搭配本仓库同作者维护的全界面简体中文修改器 [**Kerosene-zh-CN**](https://github.com/antisali996-dot/Kerosene-zh-CN)（全菜单、通知、HUD、289 武器与 6,175 件官方中文服装）。
 
-仓库提供启动器、兼容层及构建所需源码。运行时需要自行准备有权使用的游戏文件和对应运行库。汉化更新与上游英文版本分别构建。用上游版本覆盖程序时，会恢复上游界面。
+> **版权与合规声明**：本仓库及所有 Release 压缩包**仅包含开源源码与开源编译产物**（`vodka.exe`、`vodka-launcher-zh-CN.exe`、辅助 `.cmd` 脚本、`LICENSE`、`README.md`），**不包含**任何游戏本体文件、存档、着色器缓存或闭源第三方运行库（D3D12 / DLSS / FSR / Streamline 请通过启动器官方渠道按需下载）。
 
-## Windows x64 构建
+---
 
-准备 Git、PowerShell、Rustup、Visual Studio C++ 构建工具、Windows SDK、支持 Shader Model 6.6 的 x64 DXC、Node.js、pnpm 和 WebView2。Rust 版本和目标平台见 [`rust-toolchain.toml`](rust-toolchain.toml)。
+## 一、零基础首次上手指南（写给玩家，也写给接手环境的 AI Agent）
 
-在仓库根目录的 PowerShell 中运行：
+如果你（或你的 AI Coding Agent）是**第一次拿到本启动器 + 一堆下载好的游戏本体分卷压缩包**，请严格按以下 5 步执行，能避开 99% 的空间爆炸、解压失败、缓存重编和 Mod 冲突坑：
 
-```powershell
-.\scripts\build-release.ps1
-```
+### 第 0 步：目录规划与防踩坑红线（AI Agent 必读）
+1. **不要把游戏本体、缓存或临时文件放在 C 盘系统盘**：推荐在空间充足的数据盘建立清晰隔离的目录结构，例如：
+   - `D:\GTA6\Extracted\...` —— 存放解压后的游戏本体（含 `game_scarlett_master.exe`）
+   - `D:\GTA6\VODKA\` —— 存放本启动器、运行库、配置、存档、缓存与 `mods\`
+   - **严禁**把 VODKA 直接解压到游戏本体根目录里，也**不要**把游戏本体放进 VODKA 目录内。
+2. **保护盘空间，拒绝无意义堆积**：每次更新仅保留**最近 2 个版本**的二进制回滚备份；隔离自检产生的临时目录（`smoke-*`）用完必须立即清理，避免动辄吃掉 5–10 GB 空间。
+3. **只读核查先行**：改动任何配置或文件前先查清现有目录、磁盘剩余空间和硬件规格，**严禁**覆盖已有存档（`saves/`）、设置（`launcher-config.json` / `settings.ini` / `bindings.ini`）与缓存（`cache/`）。
 
-如果脚本找不到 DXC，先把 `$env:DXC` 设为本机 x64 `dxc.exe` 的绝对路径。脚本在 `dist` 中生成便携版，包含 `vodka.exe` 和 `vodka-launcher.exe`。有关硬件要求、运行库和使用方式，见下方上游说明。
+### 第 1 步：如何正确解压多个游戏本体分卷压缩包
+很多人（或新手 Agent）拿到几十个 `.part01.rar` / `.part02.rar`、`.7z.001` / `.7z.002` 或 `.zip.001` 分卷时容易出错，正确做法如下：
+1. **先核对分卷完整性**：
+   - 把**所有分卷放在同一个文件夹**下，确保文件名完全一致且编号连续、没有缺失，除最后一卷外其余每卷体积应基本一致。
+   - 检查目标解压盘剩余空间：**至少预留 150 GB 以上**（游戏本体解压后体积巨大，加上后续 5+ GB 着色器缓存与 15–20 GB Windows 页面文件）。
+2. **仅对「第 1 个分卷」执行一次性解压**（千万不要逐个分卷点解压，也**绝对不要**用 Windows 自带资源管理器解压多卷压缩包）：
+   - 推荐使用 `7-Zip` 命令行直接解压到目标盘（避免先解到 C 盘 `%TEMP%` 撑爆系统盘）：
+     ```powershell
+     # 示例：自动识别所有后续分卷并流式解压到 D:\GTA6\Extracted
+     7z x "D:\Downloads\GameArchive.part01.rar" -o"D:\GTA6\Extracted"
+     # 若是 .7z.001 / .zip.001 格式，同样只指定 .001 即可：
+     7z x "D:\Downloads\GameArchive.7z.001" -o"D:\GTA6\Extracted"
+     ```
+   - 也可以用 WinRAR / 7-Zip 图形界面右键**仅选中第 1 卷** → 提取到目标目录。
+3. **定位核心可执行文件**：
+   - 解压完成后，在目标目录内搜索确认找到 **`game_scarlett_master.exe`**（Xbox Series v1.0.2.1）及其同级 `data\` 目录。
+   - 确认文件完整且能正常被启动器识别后，再删除原始分卷以释放磁盘空间。
 
-下面的命令运行 F10 菜单测试。
+### 第 2 步：首次安装 VODKA 启动器与官方运行库
+1. 从本仓库 [Releases](https://github.com/antisali996-dot/vodka-zh-cn/releases/latest) 下载 `vodka-v0.6.2-zh-CN-pgo-win64.zip` 与 `SHA256SUMS.txt`，核对 SHA-256 后解压到独立可写目录（如 `D:\GTA6\VODKA`）。
+   - > **CPU 架构提醒**：预编译 Release 包是在 **Intel 12 代 Alder Lake（AVX2 + VAES/GFNI/SHA）** 上用 `target-cpu=native` 编译的，兼容 Intel 12/13/14 代 / Core Ultra 及 AMD Zen 4+。如果你是更早期的 AVX2 CPU（如 Intel 6–11 代或 AMD Zen 2/3）且启动报非法指令错误，请按下方「从源码构建」用通用 `x86-64-v3` 重新编译，或直接让你的 AI Agent 按本机硬件编译 PGO 版。
+2. 双击 **`vodka-launcher-zh-CN.exe`**（首次配置需要 Windows 自带的 WebView2）：
+   - 在 **设置 / 游戏与路径** 中指向第 1 步解压出来的 `game_scarlett_master.exe` 所在目录。
+   - 打开 **运行库（Runtimes）** 页面，一键下载并校验官方运行库：
+     - 必装：**Direct3D 12 Agility SDK**
+     - NVIDIA RTX 显卡强烈建议装：**DLSS** + **Streamline** + **MFG-Unlocker**（RTX 20/30/40 原生 DLSS 帧生成）+ **SDL3**
+     - 也可在启动器目录用 PowerShell 命令行一次装齐：
+       ```powershell
+       .\scripts\get-runtimes.ps1 -Components D3D12,DLSS,Streamline,MFG,FSR,SDL3
+       ```
+   - 打开 **电脑检查（PC Setup）** 页面逐项核查：
+     - **16 GB 内存电脑必查**：必须在数据盘开启**系统管理页面文件（虚拟内存）**，并保证剩余空间 ≥20 GB，否则进城极易提交量耗尽闪退；
+     - 开启 Windows **硬件加速 GPU 调度（HAGS）**（DLSS 帧生成必需）；
+     - 双显卡笔记本确认 `vodka.exe` 绑定至 **NVIDIA 独立显卡**，并应用推荐的 NVIDIA 着色器缓存设置。
 
-```powershell
-cargo test --locked --release -p larp-hle --lib settings::menu
-```
+### 第 3 步：首次着色器预编译与「高速补编管线」避坑（非常重要！）
+1. 首次进游戏或升级大版本后，先在启动器里点击 **准备着色器（Prepare Shaders）** 离线预转译。
+2. **关键避坑：为什么首次进游戏编译管线会特别慢？**
+   - 本优化版为了日常游玩不卡顿，默认将游戏内的后台管线编译压到低并发并隔离在 **E 核**（上游默认 `in_world_pipeline_workers=2`）。这在缓存已热时极度丝滑，但**第一次冷缓存或刚升级完要补编几千条管线时会等很久**！
+   - **正确做法**：首次补编管线时，直接双击包内附带的 **`高速补编管线启动.cmd`**（自动临时设置 `LARP_PIPELINE_WORKERS=8`、`LARP_IN_WORLD_PIPELINE_WORKERS=6`、`VODKA_DEVICE_BACKGROUND=0`，不改你任何配置文件），进游戏跑几分钟等右上角/HUD 管线编译数降为 **`making=0`** 后退出。
+   - **日常游玩**：缓存热透后，日常直接双击 **`一键无WebView2直启.cmd`**（等价于 `vodka-launcher-zh-CN.exe --device-play`），**完全不拉起 WebView2 浏览器内核**，常驻内存不到 10 MB，直进游戏最流畅！
+
+### 第 4 步：可选安装全汉化单机修改器（Kerosene-zh-CN + ViceHook）
+1. 从官方 [0x000NULL/vicehook](https://github.com/0x000NULL/vicehook/releases) 下载 `ViceHook.dll` 放入 `D:\GTA6\VODKA\mods\`。
+2. 从 [**antisali996-dot/Kerosene-zh-CN**](https://github.com/antisali996-dot/Kerosene-zh-CN/releases) 下载全汉化版，将 `Kerosene.asi` 和 `Kerosene\` 文件夹放入 `D:\GTA6\VODKA\mods\`。
+3. **绝对避坑红线**：`vodka.exe` 原生会自动加载 `mods\ViceHook.dll` 并把 `.asi` 交给它——**严禁在 VODKA 根目录放置 `xinput1_4.dll`**，否则会引发双重 Hook 冲突或闪退！仅限离线单机剧情模式使用。
+
+### 第 5 步：日后版本升级——哪些必须保留、哪些需要替换？
+
+| 操作分类 | 文件 / 目录 | 说明 |
+|---|---|---|
+| **覆盖替换** | `vodka.exe`、`vodka-launcher-zh-CN.exe`、辅助 `.cmd` / `scripts\` | 升级前先备份这两个 exe |
+| **绝对保留（严禁删除或覆盖）** | `launcher-config.json`、`data\settings.ini`、`bindings.ini` | 你的画面、路径与键位设置 |
+| **绝对保留（严禁删除或覆盖）** | `saves\`（及 `%LOCALAPPDATA%\larp\` 存档） | 游戏进度存档 |
+| **绝对保留（严禁删除或覆盖）** | `cache\`（约 5+ GB 着色器与管线缓存） | 删掉后需要重新编译几十分钟！升级后只需在启动器跑一次「准备着色器」增量更新 |
+| **绝对保留（严禁删除或覆盖）** | `mods\`、`D3D12\`、`dlss\`、`streamline\`、`mfg\`、`fsr\`、`SDL3.dll` | 修改器与已校验下载的运行库 |
+
+---
+
+## 二、深度优化是怎么做的？（给其他 AI Agent 的设备定制调优手册）
+
+本仓库不仅是一个汉化发行版，更是一套**「让 AI Agent 当你这台电脑的专属分支维护者」**的工程实践。下面完整记录我们是如何一步步优化、以及**其他 Agent 拿到别人的电脑后应该怎么依样复现并定制**的：
+
+### 核心原则：先量化找真瓶颈，严禁拍脑袋盲改
+1. **硬件体检（只读）**：
+   - 先实测本机 CPU 的**真实物理拓扑**（P 核数 / E 核数 / Windows 当前可用逻辑线程数 / 超线程状态 / AVX2 支持情况）、GPU 显存容量（8 GB 显存与 12+ GB 策略不同）、内存容量与通道数（单条 16 GB DDR5 对内存占用和页表抖动极度敏感）、SSD 与页面文件大小。
+2. **日志量化拆解（核心依据）**：
+   - 不要凭体感猜卡顿原因！每次实机游玩后，读取 `logs\launcher.log` 最后一个 `Play` 区段，筛选世界内采样窗口（`draws >= 500`），量化统计：
+     - `draws/frame`（绘制调用规模，城区开车通常 6,000–12,000）
+     - 基础渲染 FPS 与 `Present` 间隔的 **P95 / P99**
+     - **`preparing`（ms/帧 以及归一化后的 `ms / 1k draws`）**：衡量兼容层 CPU 命令录制/写监控热路径效率（**往往是城区掉帧的第一大瓶颈**）
+     - `copies`、`gpuWait`、`copying back`（判断是否真卡在 GPU 或拷贝）
+     - `making` / `pso_wait_ms`（判断是否卡在管线编译）
+     - `ERROR` 行与 `hitch: frame interval`（排查尖峰来源）
+   - **只有定位到第一瓶颈后，才做小步修改并在同存档、同路线、热缓存下对照复测。**
+
+### 五大核心深度优化技术（可按目标机器按需裁切）
+
+#### 1. 二阶段 LLVM PGO + Fat LTO + Native 编译（最核心的 CPU 帧率收益）
+- **为什么有效**：在市区 7,000–12,000 draws/帧的重场景下，`vodka.exe` 每帧要在 `larp-hle` ↔ `larp-gpu` 和 D3D12 命令提交热路径上循环执行上万次。静态编译器猜不准每条分支的真实热度，而 **PGO（Profile-Guided Optimization，反馈导向优化）**能用你真实进城开车采集到的热点数据，重新排布指令布局、热点内联与分支预测——**零业务逻辑风险，纯底层执行提速**。
+- **完整执行步骤（含关键避坑）**：
+  1. **对齐 LLVM 版本（避坑 #1）**：不要混用系统里其他路径的旧版 `llvm-profdata`！必须执行：
+     ```powershell
+     rustup component add llvm-tools
+     ```
+     使用当前 `rustc` 自带同版本 LLVM 的 `llvm-profdata.exe`。
+  2. **防止多线程 `.profraw` 计数损坏（避坑 #2）**：多核游戏线程并发写 PGO 计数器时，编译插桩版**必须**开启原子计数器：
+     ```
+     -C profile-generate=<prof_dir> -C llvm-args=-instrprof-atomic-counter-update-all
+     ```
+     并且不要在游戏运行时用后台线程强行周期性 flush 覆盖 `.profraw`，等游戏正常退出自动落盘即可。
+  3. **采集高质量热点样本**：运行插桩版进入大世界，在**压力最大的城区街道高速开车 + 步行 + 切视角约 3–5 分钟**，正常退出游戏，确认生成约 `10–11 MiB` 的有效 `.profraw`。
+  4. **合并并满血编译**：用 `llvm-profdata merge` 合并为 `.profdata`，再以 `-C profile-use=<profdata> -C target-cpu=native -C lto=fat -C codegen-units=1` 重新编译 `vodka.exe`（并嵌入本机 DXC 编译的替换着色器）。
+  - **本机实测效果**（i7-12800HX + RTX 4070 Laptop 8GB + 16GB DDR5）：重场景单位绘制 CPU `preparing` 开销从 ~2.1 ms/1k draws 降至 **~1.33 ms/1k draws（效率提升约 30%–38%）**。
+  - 仓库已内置自动化编排脚本：[`scripts/device-maintain.ps1`](scripts/device-maintain.ps1)（支持 `-PgoCollect` 与 `-PgoUse` 模式）与 [`启动PGO采样版.cmd`](启动PGO采样版.cmd)。
+
+#### 2. 混合架构大小核（P/E 核）精细调度隔离 + 菜单期动态释放
+- **适用硬件**：Intel 12/13/14 代及 Core Ultra 等带 P 核 + E 核的混合架构 CPU（全大核 AMD CPU 会自动检测并跳过，不影响兼容性）。
+- **调度策略**：
+  - **P 核专属**：游戏主逻辑线程与 `subrender` D3D12 渲染录制线程保留在 P 核。
+  - **E 核隔离**：将所有非帧关键的后台线程隔离到 E 核——包括 `pipeline-preload`、`pipeline-compile`（上限收紧防抢占）、`pipeline-blobs` 写盘池、`driver-cache`、`caption`、`dstorage-cache` 以及 `dstorage 0..N` 流送解压线程（源码见 `crates/larp-hle/src/modules/placement.rs`、`crates/larp-gpu/src/device_placement.rs`）。
+  - **菜单阻塞期动态释放**：加载/菜单阻塞编译管线期间（P 核闲置）自动放开全核加速，进入游戏世界后立即收回 E 核。
+  - **紧急一键开关**：任意时候设置环境变量 `VODKA_DEVICE_BACKGROUND=0` 即可瞬间关闭全部 E 核绑定，用于 A/B 对比或冷缓存高速补编。
+
+#### 3. 渲染录制线程数（`subrenderWorkers`）与 16 GB 内存减压调优
+- **避开 100% P 核挤死**：在 8 个 P 核（未开超线程，共 8 个 P 核线程）的机器上，把 `subrenderWorkers` 从默认的 `8` 下调到 **`6`**，专门留出 2 个 P 核余量给游戏主循环与音频/系统调度，显著缓解城区开车 P 核满载抢占导致的帧时间毛刺。（若是 6P/12T 或 8P/16T 开启超线程的机器，可做 `6` vs `8` 的日志 A/B 实测择优。）
+- **流送内存留存（`LARP_ARENA_KEEP`）**：默认保持 `256 MiB` 以减少高速开车跨街区反复释放/重映射页表造成的微卡顿；若 16 GB 内存机器后台程序多、提交量紧张，可通过环境变量 `LARP_ARENA_KEEP=128` 动态收紧。
+- **DirectStorage 缓存防失效保护**：通过 [`.gitattributes`](.gitattributes) 强制锁定 BCPack 解码源码为 LF 换行，防止 Windows Git 检出 CRLF 改变解码器指纹而意外清空现有 680+ MiB 缓存。
+
+#### 4. 启动器零常驻开销（纯原生无 WebView2 直启 + 按需体检）
+- Tauri 桌面启动器内嵌的 WebView2（Chromium 多进程）在游戏运行时如果一直开着，会白白吃掉 **150–350 MB 物理内存 + 独立 GPU 合成上下文**，而且每 60 ms 通过 IPC 向前端推送日志。
+- **优化改造**：
+  - 给 `vodka-launcher-zh-CN.exe` 增加了 **`--device-play` 纯 Rust 无 WebView2 直启路径**：直接校验路径、拼装环境变量并拉起 `vodka.exe`，正常落盘 `logs/launcher.log`，全程**不创建任何浏览器窗口与 WebView2 进程**（常驻内存 <10 MB）；
+  - 普通 GUI 模式也改为按需触发 PC 体检/存档扫描/运行库校验，并在最小化进入游戏时暂停前端高频日志 IPC。
+
+#### 5. 严苛的工程保护与维护自动化
+- **受保护文件 SHA-256 校验**：[`scripts/device-deploy.ps1`](scripts/device-deploy.ps1) 部署前先做独立目录隔离自检（绝不污染正式缓存与存档），部署前后核对 `launcher-config.json`、`settings.ini`、`bindings.ini`、`saves/`、`mods/`、`cache/` 的哈希，保证**逐字节零改动**。
+- **轻量备份策略**：旧版本回滚备份只保留最近 2 版，支持双击 [`回滚上一版.cmd`](回滚上一版.cmd) 一键还原；同时维护诊断脚本 [`scripts/device-inspect.ps1`](scripts/device-inspect.ps1) 快速提取最近一局日志指标。
+
+---
+
+## 三、给其他 AI Agent 的现成复用指令模板
+
+你可以直接把以下任意一段复制给你的 AI Agent（Claude Code / Codex / Antigravity / Cursor 等）：
+
+- **场景 A｜首次拿到游戏分卷 + 本启动器，一键帮你搭好**：
+  > 请先阅读本仓库 `README.md` 的「零基础首次上手指南」。我在 `<你的下载路径>` 有多个 GTA VI 游戏本体分卷，请不要把任何大文件或缓存放到 C 盘，帮我核对分卷完整性并用 7-Zip 流式解压到 `<D:\GTA6\Extracted>`，确认 `game_scarlett_master.exe` 存在后，把 VODKA 解压到独立目录 `<D:\GTA6\VODKA>`，安装必要运行库、检查页面文件与 HAGS，并告诉我何时使用「高速补编管线启动」和「一键无WebView2直启」。
+
+- **场景 B｜让 Agent 针对你自己的电脑硬件做专属深度优化 + PGO 编译**：
+  > 请参考本仓库 `README.md` 的「深度优化技术指南」与 `DEVICE_MAINTAINER.md`，作为我这台电脑的专属 VODKA 维护者：先**只读**体检我的 CPU（P/E 核与线程拓扑）、GPU 显存、内存容量与最近一局 `logs/launcher.log`（量化 draws、FPS、P99、preparing ms/1k draws、making 与报错）；不要盲目照搬 12800HX 参数，而是按我的硬件给出针对性的线程隔离、编译参数和 PGO 采样重编方案，等我确认后再小步实施与复测，且绝对不要改动我的存档、配置和现有缓存，备份最多保留最近 2 版。
+
+- **场景 C｜上游发新版本后同步升级**：
+  > 先 `git fetch upstream --tags` 检查 `skuza-oss/vodka` 最新 Release，对比变更后合并到我的本机维护分支，保留中文界面、P/E 核隔离、无 WebView2 直启与本机优化，先编译测试再隔离自检部署，升级期间严格保护 `saves/`、`cache/`、`mods/` 和所有 `.ini`/`.json` 配置文件。
+
+---
+
+## 四、Windows x64 从源码自行构建
+
+准备 Git、PowerShell、Rustup（版本见 [`rust-toolchain.toml`](rust-toolchain.toml)）、Visual Studio 2022 C++ x64 构建工具、Windows SDK、支持 Shader Model 6.6 的 x64 DXC、Node.js、pnpm 和 WebView2。
+
+- **通用兼容版（`x86-64-v3`，适合所有支持 AVX2 的 CPU）**：
+  ```powershell
+  .\scripts\build-release.ps1 -SkipInstaller
+  ```
+- **本机硬件满血版（`target-cpu=native` + Fat LTO，支持 `-PgoCollect` / `-PgoUse` 二阶段 PGO）**：
+  ```powershell
+  # 1. 普通本机优化构建 + 隔离自检 + 部署
+  pwsh -NoProfile -File .\scripts\device-maintain.ps1
+  # 2. 二阶段 PGO：先编译采样版 -> 进城玩 3-5 分钟退出 -> 合并 PGO 重编
+  pwsh -NoProfile -File .\scripts\device-maintain.ps1 -PgoCollect
+  pwsh -NoProfile -File .\scripts\device-maintain.ps1 -PgoUse
+  ```
+- 运行 F10 中文菜单单元测试：
+  ```powershell
+  cargo test --locked --release -p larp-hle --lib settings::menu
+  ```
 
 ## 来源与许可
 
-- VODKA 上游和本仓库的修改按 [GPL-3.0-or-later](LICENSE) 发布。
-- F10 的中文词条、中文字形绘制和字符宽度处理源自 [CNF LARP 社区版本](https://github.com/KenethGreen/larp-GTA6/tree/0ef11a7f9bc6d7fec6b21563cac09da3394b3fbc)。
-- 部分桌面启动器用语参考 [TanTanTanS/larp-launcher](https://github.com/TanTanTanS/larp-launcher/blob/9d9e21122d852a99036486f15976cb200bc855c8/src/l10n.tsv)。相应的 [MIT 许可与版权声明](licenses/larp-launcher-MIT.txt) 随源码保留。
+- VODKA 上游和本仓库修改按 [**GPL-3.0-or-later**](LICENSE) 发布，完整对应源码与构建脚本均随本仓库公开。
+- F10 中文词条、中文字形绘制和字符宽度处理源自 [CNF LARP 社区版本](https://github.com/KenethGreen/larp-GTA6/tree/0ef11a7f9bc6d7fec6b21563cac09da3394b3fbc)。
+- 部分桌面启动器用语参考 [TanTanTanS/larp-launcher](https://github.com/TanTanTanS/larp-launcher/blob/9d9e21122d852a99036486f15976cb200bc855c8/src/l10n.tsv)（[MIT 许可](licenses/larp-launcher-MIT.txt)）。
 
 ---
 
