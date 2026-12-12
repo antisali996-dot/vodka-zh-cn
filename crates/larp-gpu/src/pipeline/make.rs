@@ -2271,6 +2271,16 @@ fn workers() -> bool {
                             WORKERS.fetch_sub(1, Ordering::Relaxed);
                             return;
                         }
+                        if bulk_building() {
+                            wait_for_commit_headroom(i);
+                        }
+                        let asked = Instant::now();
+                        let Some(p) = next(i, steady) else {
+                            WORKERS.fetch_sub(1, Ordering::Relaxed);
+                            return;
+                        };
+                        // next() may sleep through a menu/gameplay transition. Apply
+                        // the current policy after waking, outside the queue lock.
                         let bulk = bulk_building();
                         #[cfg(windows)]
                         if current_bulk != Some(bulk) {
@@ -2279,14 +2289,7 @@ fn workers() -> bool {
                         sync_worker_priority(bulk, &mut current_bulk);
                         if !bulk {
                             sync_driver_compiler_priority(false);
-                        } else {
-                            wait_for_commit_headroom(i);
                         }
-                        let asked = Instant::now();
-                        let Some(p) = next(i, steady) else {
-                            WORKERS.fetch_sub(1, Ordering::Relaxed);
-                            return;
-                        };
                         let began = Instant::now();
                         BUSY.fetch_add(1, Ordering::Relaxed);
                         p.make();

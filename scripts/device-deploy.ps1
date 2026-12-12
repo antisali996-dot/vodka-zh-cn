@@ -221,7 +221,9 @@ function Invoke-StartupCheck($config,$binary,[string]$label,[bool]$requireDevice
                 }
                 $success = $log -match 'swap chain: presenting to a window' -and $shaderPackOK -and
                     (!$requireDevice -or ($log -match 'background worker on E cores role="pipeline-compile"' -and
-                        $log -match 'background worker on E cores role="dstorage-cache"')) -and
+                        $log -match 'background worker on E cores role="dstorage-cache"' -and
+                        $log -match 'background worker on E cores role="dstorage-worker"' -and
+                        $log -notmatch 'device placement: .*affinity .*rejected')) -and
                     [regex]::Matches($log,'\b[0-9.]+ fps, [0-9.]+ ms/frame').Count -ge 2
             } until ($success -or $timer.Elapsed.TotalSeconds -ge 100)
             if (!$success) { throw '启动自检未在 100 秒内输出足够的画面、着色器与线程日志。' }
@@ -362,4 +364,4 @@ $deployment = [ordered]@{
     startup=[ordered]@{baseline=$baseline;device=$device}
 }
 $deployment | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $latest -Encoding utf8NoBOM
-Write-Host "已替换并校验两个 exe，个人配置、存档、mods 和缓存的 SHA-256 内容校验一致。回滚备份 $($backup.directory)"
+Write-Host "已替换并校验两个 exe，个人配置、存档和 mods 的内容哈希一致，缓存文件元数据与关键索引校验通过。回滚备份 $($backup.directory)"

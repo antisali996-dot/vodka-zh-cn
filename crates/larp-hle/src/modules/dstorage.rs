@@ -554,11 +554,7 @@ fn scheduler() -> Option<&'static Scheduler> {
             .filter(|i| {
                 std::thread::Builder::new()
                     .name(format!("dstorage {i}"))
-                    .spawn(move || {
-                        #[cfg(windows)]
-                        larp_gpu::device_placement::bind_background("dstorage-worker");
-                        work(scheduler);
-                    })
+                    .spawn(move || work(scheduler))
                     .is_ok()
             })
             .count();
@@ -596,7 +592,11 @@ fn depth_now() -> (usize, usize) {
 
 /// A worker: runs the next read of the most deserving queue.
 fn work(scheduler: &'static Scheduler) {
-    crate::modules::placement::bind_background_ecores(true);
+    if larp_gpu::device_placement::worker_limit().is_some() {
+        larp_gpu::device_placement::bind_background("dstorage-worker");
+    } else {
+        crate::modules::placement::bind_background_ecores(true);
+    }
     #[cfg(windows)]
     // SAFETY: pseudo-handle is valid for the current thread; keep decompression at NORMAL
     // so Windows never starves world/map streaming behind game threads on 6C/12T CPUs (#185),
