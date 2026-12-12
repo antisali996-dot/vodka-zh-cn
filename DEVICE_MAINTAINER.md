@@ -1,6 +1,6 @@
 # VODKA 本机维护档案
 
-本机工作区为 `D:\GTA6\VODKA-Device`，安装目录为 `D:\GTA6\VODKA`，构建、备份和自检日志在 `D:\GTA6\work\vodka-device`。上游基线为 VODKA v0.5.5（8c65543）。
+本机工作区为 `D:\GTA6\VODKA-Device`，安装目录为 `D:\GTA6\VODKA`，构建、备份和自检日志在 `D:\GTA6\work\vodka-device`。上游基线为 VODKA v0.6.1（a3afc7a）。
 
 ## 设备档案
 
@@ -17,7 +17,7 @@
 
 - 发布、部署和回滚仅替换安装目录中的 `vodka.exe` 和 `vodka-launcher-zh-CN.exe`。
 - 保护 `launcher-config.json`、`settings.ini`、键位文件、存档、`mods/`（含 Kerosene 汉化和 ViceHook）与当前缓存。构建脚本使用维护工作区，自检使用独立运行目录与数据、缓存副本。
-- 现用参数为 Series S、1080p、30 FPS 基础上限、DLSS 平衡 + DLSS 2×、渲染记录线程 8、硬件光追、窗口模式、流送和显存预算自动。升级保持文件内容逐字节一致。
+- 现用参数为 Series S、1080p、30 FPS 基础上限、DLSS 平衡 + DLSS 2×、渲染记录线程 6、硬件光追、窗口模式、流送和显存预算自动。升级保持文件内容逐字节一致。
 
 ## 专属补丁
 

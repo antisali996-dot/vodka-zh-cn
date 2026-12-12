@@ -15,7 +15,7 @@ pub fn configure(efficiency_mask: usize, process_mask: usize) {
     let _ = PROCESS_MASK.set(process_mask);
 }
 
-pub(crate) fn worker_limit() -> Option<usize> {
+pub fn worker_limit() -> Option<usize> {
     EFFICIENCY_MASK.get().map(|mask| mask.count_ones() as usize)
 }
 
