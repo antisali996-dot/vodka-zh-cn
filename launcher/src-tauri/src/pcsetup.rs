@@ -91,9 +91,13 @@ fn parse_reg_value(text: &str, name: &str) -> Option<String> {
     text.lines().find_map(|line| {
         let line = line.trim();
         let rest = line.strip_prefix(name)?;
+        if !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
         let rest = rest.trim_start();
-        let (_kind, data) = rest.split_once(char::is_whitespace)?;
-        Some(data.trim().to_owned())
+        // An empty value has nothing after its type.
+        let (kind, data) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        kind.starts_with("REG_").then(|| data.trim().to_owned())
     })
 }
 
@@ -306,7 +310,7 @@ fn managed_pagefile_drives(paging_files: &str, existing: Option<&str>, sys_drive
 }
 
 fn check_pagefile(facts: &Facts) -> Check {
-    let title = "Windows 虚拟内存";
+    let title = "Windows pagefile";
     let raw = reg_value(MEMORY_KEY, "PagingFiles");
     let state = raw.as_deref().map(parse_pagefile);
     let ram_mb = (facts.ram_gb.max(0.0) * 1024.0) as u64;
@@ -329,55 +333,49 @@ fn check_pagefile(facts: &Facts) -> Check {
                     title,
                     Status::Warn,
                     format!(
-                        "已交给 Windows 管理，但 {drive} 仅剩 {free:.1} GB。扩充页面文件约需 20 GB 可用空间，否则游戏可能因系统错误 1455 崩溃。"
+                        "System managed, but only {free:.1} GB free on {drive} — Windows needs ~20 GB free to grow the pagefile or the game can crash with os error 1455."
                     ),
                 )
             } else {
-                Check::new("pagefile", title, Status::Ok, "由 Windows 管理。游戏需要更多内存时，系统会自动扩充。")
+                Check::new("pagefile", title, Status::Ok, "System managed: Windows grows it when the game needs more memory.")
             }
         }
         Some(Pagefile::Custom(mb)) if mb >= wanted_mb => {
-            Check::new("pagefile", title, Status::Ok, format!("手动设置，上限 {} GB。", mb / 1024))
+            Check::new("pagefile", title, Status::Ok, format!("Custom, up to {} GB.", mb / 1024))
         }
         Some(Pagefile::Custom(mb)) => Check::new(
             "pagefile",
             title,
             Status::Bad,
             format!(
-                "手动设置的页面文件偏小（上限 {} GB，提交上限约 {} GB）。达到系统提交上限后，游戏或着色器编译可能因错误 1455 或 0xC0000409 崩溃。",
+                "Custom and small (up to {} GB; commit limit ~{} GB). The game and shader compiler can crash with os error 1455 / 0xC0000409 when commit runs out.",
                 mb / 1024,
                 (ram_mb + mb) / 1024
             ),
         )
-        .fix("交给 Windows 管理", true, true),
-        Some(Pagefile::None) => Check::new("pagefile", title, Status::Bad, "虚拟内存已关闭，游戏可能因系统错误 1455 崩溃。")
-            .fix("交给 Windows 管理", true, true),
-        None => Check::new("pagefile", title, Status::Info, "未能读取这项设置。"),
+        .fix("Set to System Managed", true, true),
+        Some(Pagefile::None) => Check::new("pagefile", title, Status::Bad, "Turned off. The game needs one: crashes with os error 1455 are likely.")
+            .fix("Set to System Managed", true, true),
+        None => Check::new("pagefile", title, Status::Info, "Could not be read."),
     }
 }
 
 fn check_gpu(facts: &Facts) -> Check {
-    let title = "显卡";
+    let title = "Graphics card";
     if facts.gpu.is_empty() {
-        return Check::new("gpu", title, Status::Info, "未能读取这项设置。");
+        return Check::new("gpu", title, Status::Info, "Could not be read.");
     }
     let vram = format!("{} · {:.0} GB VRAM", facts.gpu, facts.vram_gb);
     match facts.vendor {
         0x10de => Check::new("gpu", title, Status::Ok, vram),
-        0x1002 => Check::new(
-            "gpu",
-            title,
-            Status::Warn,
-            format!("{vram}. VODKA is tuned and tested on NVIDIA only; AMD cards often crash in the shader compiler. LarpCity has a separate AMD build."),
-        )
-        .fix("查看 LarpCity 发布页", false, false),
-        _ => Check::new("gpu", title, Status::Warn, format!("{vram}. VODKA is tuned and tested on NVIDIA only.")),
+        0x1002 => Check::new("gpu", title, Status::Info, format!("{vram} · AMD Radeon (Experimental)")),
+        _ => Check::new("gpu", title, Status::Warn, vram),
     }
 }
 
 fn check_driver(facts: &Facts) -> Option<Check> {
     let (major, minor) = facts.nvidia_driver?;
-    let title = "NVIDIA 显卡驱动";
+    let title = "NVIDIA driver";
     let detail = format!("Version {major}.{minor:02}.");
     Some(if (major, minor) >= MIN_NVIDIA_DRIVER {
         Check::new("driver", title, Status::Ok, detail)
@@ -388,13 +386,13 @@ fn check_driver(facts: &Facts) -> Option<Check> {
             Status::Warn,
             format!("{detail} Older than {}.{:02}: update for DLSS 4 / Frame Generation and fewer driver resets.", MIN_NVIDIA_DRIVER.0, MIN_NVIDIA_DRIVER.1),
         )
-        .fix("查看新版驱动", false, false)
+        .fix("Get the latest driver", false, false)
     })
 }
 
 fn check_preset(facts: &Facts, console: &str, texture: &str) -> Option<Check> {
     let (want_console, want_texture) = recommended_preset(facts.vram_gb)?;
-    let title = "显存与画质设置";
+    let title = "Settings for your VRAM";
     let ok = console == want_console && (want_texture == "default" || texture == want_texture);
     let wanted = if want_texture == "default" {
         "Series S".to_owned()
@@ -405,7 +403,7 @@ fn check_preset(facts: &Facts, console: &str, texture: &str) -> Option<Check> {
         Check::new("preset", title, Status::Ok, format!("Matches the recommendation for {:.0} GB: {wanted}.", facts.vram_gb))
     } else {
         Check::new("preset", title, Status::Warn, format!("Recommended for {:.0} GB: {wanted}.", facts.vram_gb))
-            .fix("使用推荐设置", false, false)
+            .fix("Apply recommended", false, false)
     })
 }
 
@@ -413,13 +411,13 @@ fn check_nvprofile(facts: &Facts, exe: &Path, root: &Path) -> Option<Check> {
     if facts.vendor != 0x10de || !exe.is_file() {
         return None;
     }
-    let title = "NVIDIA 着色器缓存设置";
+    let title = "NVIDIA shader cache profile";
     let code = command(exe).current_dir(root).arg("nvprofile").status().ok()?.code();
     Some(match code {
-        Some(0) => Check::new("nvprofile", title, Status::Ok, "已为 VODKA 调高驱动的着色器堆上限，可减少 0x887A0005 闪退。"),
-        Some(2) => Check::new("nvprofile", title, Status::Warn, "驱动的着色器堆仍是默认 512 MB。8 GB 显卡运行时可能遇到 0x887A0005 闪退。")
-            .fix("应用 NVIDIA 配置", true, false),
-        _ => Check::new("nvprofile", title, Status::Info, "未能完成检查。"),
+        Some(0) => Check::new("nvprofile", title, Status::Ok, "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets)."),
+        Some(2) => Check::new("nvprofile", title, Status::Warn, "The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.")
+            .fix("Apply NVIDIA profile", true, false),
+        _ => Check::new("nvprofile", title, Status::Info, "Could not be checked."),
     })
 }
 
@@ -591,9 +589,9 @@ fn check_game_files(game_dir: &Path) -> Check {
     use crate::config::GAME_EXE;
     use std::io::Read;
 
-    let title = "游戏文件";
+    let title = "Game files";
     if game_dir.as_os_str().is_empty() {
-        return Check::new("gamefiles", title, Status::Info, "请先在「设置 → 游戏与路径」选择游戏目录。");
+        return Check::new("gamefiles", title, Status::Info, "Choose the game folder in Settings → Game & Paths first.");
     }
     // Basic DOS header sanity check only. It does not identify supported builds.
     let mut header = [0; 64];
@@ -609,7 +607,7 @@ fn check_game_files(game_dir: &Path) -> Check {
     }
     let missing: Vec<&str> = GAME_FILES.iter().filter(|(p, _)| !game_dir.join(p).is_file()).map(|(_, l)| *l).collect();
     if missing.is_empty() {
-        Check::new("gamefiles", title, Status::Ok, "启动所需的游戏文件齐全。")
+        Check::new("gamefiles", title, Status::Ok, "The files the game checks at start are there.")
     } else {
         Check::new("gamefiles", title, Status::Bad, format!("Missing: {}. Re-copy your game dump.", missing.join(", ")))
     }
@@ -619,6 +617,7 @@ fn check_game_files(game_dir: &Path) -> Check {
 #[derive(Debug, Default)]
 pub struct ShaderPackAudit {
     pub vodka_files: usize,
+    release_files: usize,
     /// Shader files and pack markers that are not VODKA's (see [`release_shader_name`]).
     pub foreign_files: Vec<PathBuf>,
     pub foreign_dxil: usize,
@@ -673,6 +672,9 @@ pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
         let lower = name.to_ascii_lowercase();
         if SHIPPED_SHADERS.binary_search(&lower.as_str()).is_ok() {
             audit.vodka_files += 1;
+            if RELEASE_SHADERS.binary_search(&name).is_ok() {
+                audit.release_files += 1;
+            }
         } else if lower == ".shader-pack-version" || release_shader_name(&lower) {
             if lower == ".shader-pack-version" {
                 audit.has_victory_marker = true;
@@ -688,13 +690,13 @@ pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
 }
 
 fn check_shader_replace(config: &Config, root: &Path) -> Check {
-    let title = "替换着色器";
+    let title = "Shader replacements";
     let Some(dir) = resolve_shader_replace_dir(config, root) else {
         return Check::new(
             "shaders",
             title,
             Status::Bad,
-            "vodka.exe 旁缺少 shader-replace 文件夹。请将完整的 vodka-win64.zip（含 shader-replace）解压至同一目录。",
+            "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.",
         );
     };
     let audit = audit_shader_replace(&dir);
@@ -702,16 +704,16 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
         let n = audit.foreign_files.len();
         let detail = if audit.has_victory_marker {
             format!(
-                "shader-replace 中发现 {n} 个外部文件，通过 .shader-pack-version 检测到 Victory / ReVictory 着色器包。外部包的布局不同，可能导致管线缺失或 3D 场景黑屏。"
+                "Found {n} foreign file(s) in shader-replace (Victory / ReVictory shader pack detected via .shader-pack-version). Foreign shader packs use a different layout and cause missing pipelines / a black 3D world."
             )
         } else if audit.foreign_dxil > 0 {
             format!(
-                "shader-replace 中发现 {n} 个无法识别的文件，其中 {} 个为外部 .dxil。混用 Victory、LarpCity 等分支的着色器包可能导致管线缺失或 3D 场景黑屏。",
+                "Found {n} unrecognized file(s) in shader-replace ({} foreign .dxil). Mixing shader packs from other forks (Victory, LarpCity, etc.) causes missing pipelines and a black 3D world.",
                 audit.foreign_dxil
             )
         } else {
             format!(
-                "shader-replace 中发现 {n} 个额外文件。清理后仅保留 VODKA 随附的文件。"
+                "Found {n} unrecognized extra file(s) in shader-replace. Clean them so only VODKA's shipped shaders remain."
             )
         };
         let status = if audit.has_victory_marker || audit.foreign_dxil > 0 {
@@ -719,21 +721,32 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
         } else {
             Status::Warn
         };
-        return Check::new("shaders", title, status, detail).fix("清理外部着色器", false, false);
+        return Check::new("shaders", title, status, detail).fix("Remove foreign shaders", false, false);
     }
     if audit.vodka_files == 0 && !audit.is_source_tree {
         return Check::new(
             "shaders",
             title,
             Status::Bad,
-            "shader-replace 文件夹缺少 VODKA 着色器。请从 vodka-win64.zip 重新解压这个文件夹。",
+            "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.",
+        );
+    }
+    if config.paths.shader_replace.as_os_str().is_empty() && !audit.is_source_tree
+        && audit.release_files < RELEASE_SHADERS.len()
+    {
+        let missing = RELEASE_SHADERS.len() - audit.release_files;
+        return Check::new(
+            "shaders",
+            title,
+            Status::Warn,
+            format!("Incomplete bundled shader pack ({missing} missing). Restore shader-replace from the matching VODKA release."),
         );
     }
     Check::new(
         "shaders",
         title,
         Status::Ok,
-        format!("检查通过，共 {} 个 VODKA 着色器文件。", audit.vodka_files),
+        format!("Clean ({} VODKA shader files, no foreign shader packs).", audit.vodka_files),
     )
 }
 
@@ -757,7 +770,7 @@ fn running(list: &[(&str, &'static str)], procs: &[String]) -> Vec<&'static str>
 }
 
 fn check_controllers(procs: &[String]) -> Check {
-    let title = "手柄映射工具";
+    let title = "Controller remappers";
     let found = running(REMAPPERS, procs);
     if found.is_empty() {
         Check::new(
@@ -784,7 +797,7 @@ fn check_overlays(procs: &[String]) -> Option<Check> {
     (!found.is_empty()).then(|| {
         Check::new(
             "overlays",
-            "游戏叠加层",
+            "Overlays",
             Status::Warn,
             format!("{} running: its overlay can crash Frame Generation or cost frames. Close it if you have problems.", found.join(", ")),
         )
@@ -804,7 +817,7 @@ fn free_gb(_path: &Path) -> Option<f64> {
 }
 
 fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
-    let title = "内存与磁盘";
+    let title = "Memory and disk";
     let mut notes = Vec::new();
     let mut status = Status::Ok;
     if facts.ram_gb > 0.0 {
@@ -835,7 +848,11 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks.extend(check_driver(&facts));
     checks.extend(check_preset(&facts, console, texture));
     checks.push(check_pagefile(&facts));
-    checks.extend(check_nvprofile(&facts, exe, root));
+    if let Some(reason) = crate::cpu::incompatibility(exe) {
+        checks.push(Check::new("cpu", "CPU", Status::Bad, reason));
+    } else {
+        checks.extend(check_nvprofile(&facts, exe, root));
+    }
     checks.extend(check_gpu_preference(&facts, exe));
     checks.extend(check_hags(&facts));
     checks.push(check_game_files(&config.paths.game_dir));
@@ -864,6 +881,9 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
             Ok("Hardware-accelerated GPU scheduling turned on. Restart Windows to apply it.".into())
         }
         "nvprofile" => {
+            if let Some(reason) = crate::cpu::incompatibility(exe) {
+                bail!(reason);
+            }
             if crate::process::run_nvprofile_elevated(exe, root) {
                 Ok("NVIDIA shader cache profile applied.".into())
             } else {
@@ -876,7 +896,7 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
         }
         "shaders" => {
             let dir = resolve_shader_replace_dir(config, root)
-                .context("找不到要清理的 shader-replace 文件夹。")?;
+                .context("Could not find the shader-replace folder to clean.")?;
             let audit = audit_shader_replace(&dir);
             let mut removed = 0usize;
             for file in &audit.foreign_files {
@@ -885,10 +905,10 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
                 removed += 1;
             }
             if removed == 0 {
-                Ok("shader-replace 中没有需要清理的外部文件。".into())
+                Ok("shader-replace is already clean.".into())
             } else {
                 Ok(format!(
-                    "已从 shader-replace 清理 {removed} 个外部文件。需要时可运行一次「准备着色器」。"
+                    "Removed {removed} foreign file(s) from shader-replace. Run Prepare Shaders once if needed."
                 ))
             }
         }
@@ -908,6 +928,7 @@ pub struct SaveSource {
     /// The `data` folder holding `7952987A\saves`.
     pub data_dir: PathBuf,
     pub label: String,
+    pub chosen: bool,
     /// Story save slots (`SARC*`).
     pub slots: usize,
     /// Newest save, seconds since 1970.
@@ -934,29 +955,69 @@ pub fn find_saves(current: &Path, extra: Option<&Path>) -> Vec<SaveSource> {
             }
         }
     }
-    if let Some(extra) = extra {
-        let label = "Chosen folder".to_owned();
-        candidates.push((extra.to_owned(), label.clone()));
-        candidates.push((extra.join("data"), label));
-    }
-    collect_sources(current, candidates)
+    collect_sources(current, candidates, extra)
 }
 
-fn collect_sources(current: &Path, candidates: Vec<(PathBuf, String)>) -> Vec<SaveSource> {
-    let current = fs::canonicalize(current).unwrap_or_else(|_| current.to_owned());
+fn chosen_data_dirs(folder: &Path) -> impl Iterator<Item = PathBuf> {
+    // Import expects the data root even when the picker starts inside the title.
+    let title = if folder
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("saves"))
+    {
+        folder.parent()
+    } else {
+        Some(folder)
+    };
+    let data = title
+        .filter(|dir| {
+            dir.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case(TITLE))
+        })
+        .and_then(Path::parent);
+    data.into_iter()
+        .map(Path::to_owned)
+        .chain([folder.to_owned(), folder.join("data")])
+}
+
+fn collect_sources(
+    current: &Path,
+    candidates: Vec<(PathBuf, String)>,
+    extra: Option<&Path>,
+) -> Vec<SaveSource> {
+    // Different data roots can share a title directory through a junction.
+    let mut seen = std::collections::HashSet::new();
+    if let Ok(saves) = fs::canonicalize(current.join(TITLE).join("saves")) {
+        seen.insert(saves);
+    }
     let mut found: Vec<SaveSource> = Vec::new();
-    for (dir, label) in candidates {
+    // Deduplication keeps the first match, so give the explicit selection priority.
+    let chosen = extra
+        .into_iter()
+        .flat_map(chosen_data_dirs)
+        .map(|dir| (dir, "Chosen folder".to_owned(), true));
+    let automatic = candidates
+        .into_iter()
+        .map(|(dir, label)| (dir, label, false));
+    for (dir, label, chosen) in chosen.chain(automatic) {
         let saves = dir.join(TITLE).join("saves");
         if !saves.is_dir() {
             continue;
         }
-        let canonical = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-        if canonical == current || found.iter().any(|f| fs::canonicalize(&f.data_dir).ok().as_ref() == Some(&canonical)) {
+        let Ok(canonical) = fs::canonicalize(&saves) else {
+            continue;
+        };
+        if !seen.insert(canonical) {
             continue;
         }
         let (slots, newest) = story_slots(&saves);
         if slots > 0 {
-            found.push(SaveSource { data_dir: dir, label, slots, newest });
+            found.push(SaveSource {
+                data_dir: dir,
+                label,
+                chosen,
+                slots,
+                newest,
+            });
         }
     }
     found.sort_by(|a, b| b.newest.cmp(&a.newest));
@@ -1083,6 +1144,15 @@ mod tests {
     }
 
     #[test]
+    fn radeon_does_not_offer_nvidia_fixes() {
+        let facts = Facts { vendor: 0x1002, gpu: "AMD Radeon".into(), vram_gb: 12., ..Facts::default() };
+        let check = check_gpu(&facts);
+        assert_eq!(check.status, Status::Info);
+        assert!(check.fix.is_none());
+        assert!(check_driver(&facts).is_none());
+    }
+
+    #[test]
     fn nvidia_versions_come_from_the_umd_version() {
         // 32.0.15.7216
         let umd = (32u64 << 48) | (15 << 16) | 7216;
@@ -1092,19 +1162,173 @@ mod tests {
     }
 
     #[test]
+    fn chosen_save_folders_resolve_to_the_data_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let title = data.join(TITLE);
+        let saves = title.join("saves");
+        let other = data.join("other");
+        let slot = saves.join("profile/game/SARC0001");
+        fs::create_dir_all(&slot).unwrap();
+        fs::write(slot.join("save"), b"story").unwrap();
+        fs::create_dir(&other).unwrap();
+        // Supply all candidates here so tests never inspect real AppData.
+        let find = |current: &Path, picked: &Path| collect_sources(current, vec![], Some(picked));
+        for picked in [temp.path(), &data, &title, &saves] {
+            let found = find(&other, picked);
+            assert_eq!(found.len(), 1, "{picked:?}");
+            assert_eq!(found[0].data_dir, data);
+            assert_eq!(found[0].slots, 1);
+            assert!(found[0].chosen);
+            assert!(find(&data, picked).is_empty());
+        }
+        assert!(find(&other, &saves.join("profile")).is_empty());
+        fs::remove_file(slot.join("save")).unwrap();
+        assert!(find(&other, &saves).is_empty());
+    }
+
+    #[test]
+    fn picker_prefers_a_duplicate_choice_and_never_marks_unrelated_sources() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("automatic");
+        let current = root.path().join("current");
+        for dir in [&data, &current] {
+            let slot = dir.join(TITLE).join("saves/profile/game/SARC0001");
+            fs::create_dir_all(&slot).unwrap();
+            fs::write(slot.join("save"), b"story").unwrap();
+        }
+        let find = |picked: &Path| {
+            collect_sources(
+                &current,
+                vec![(data.clone(), "automatic".into())],
+                Some(picked),
+            )
+        };
+        let saves = data.join(TITLE).join("saves");
+        let duplicate = find(&saves);
+        assert_eq!(duplicate.len(), 1);
+        assert!(duplicate[0].chosen);
+        assert_eq!(duplicate[0].label, "Chosen folder");
+        for picked in [
+            saves.join("profile"),
+            current.join(TITLE).join("saves"),
+            root.path().join("missing"),
+        ] {
+            let sources = find(&picked);
+            assert_eq!(sources.len(), 1, "{picked:?}");
+            assert_eq!(sources[0].data_dir, data);
+            assert!(!sources[0].chosen, "{picked:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn picker_excludes_and_deduplicates_aliased_title_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let alias = temp.path().join("alias");
+        let slot = data.join(TITLE).join("saves/profile/game/SARC0001");
+        fs::create_dir_all(&slot).unwrap();
+        fs::write(slot.join("save"), b"story").unwrap();
+        fs::create_dir(&alias).unwrap();
+        std::os::unix::fs::symlink(data.join(TITLE), alias.join(TITLE)).unwrap();
+
+        assert!(collect_sources(&data, vec![], Some(&alias)).is_empty());
+        let automatic = vec![(data, "automatic".into())];
+        let found = collect_sources(&temp.path().join("current"), automatic, Some(&alias));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].data_dir, alias);
+        assert!(found[0].chosen);
+    }
+
+    use crate::save_import::save_layout;
+
+    #[test]
+    fn picker_dates_the_highest_readable_version_without_cleaning_up() {
+        let root = tempfile::tempdir().unwrap();
+        let a = root.path().join("A");
+        let b = root.path().join("B");
+        let saves = a.join(TITLE).join("saves");
+        let slot = save_layout::container_dir(&saves.join("profile/title"), "SARC0001");
+        let other = save_layout::container_dir(&b.join(TITLE).join("saves/profile/title"), "SARC0002");
+        let write = |slot: &Path, version: &str, name: &str, blobs: &[&str], seconds: u64| {
+            let path = slot.join(version);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("0"), b"data").unwrap();
+            let file = path.join("manifest");
+            fs::write(&file, save_layout::manifest(name, "", blobs)).unwrap();
+            let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+            fs::File::options()
+                .write(true)
+                .open(file)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        };
+
+        write(&slot, "v1", "SARC0001", &["story"], 100);
+        write(&slot, "v2", "SARC0001", &["story", "second"], 300);
+        write(&slot, "v3", "SARC0002", &["story"], 400);
+        write(&slot, "v4", "SARC0001", &["story"], 500);
+        fs::write(slot.join("v4/manifest"), b"torn").unwrap();
+        write(&slot, "v05", "SARC0001", &["story"], 600);
+        write(&slot, "v6.new", "SARC0001", &["story"], 700);
+        write(&other, "v1", "SARC0002", &["story"], 200);
+
+        let sources = || {
+            collect_sources(
+                root.path(),
+                vec![(a.clone(), "A".into()), (b.clone(), "B".into())],
+                None,
+            )
+            .into_iter()
+            .map(|s| (s.label, s.newest))
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(sources(), [("B".into(), 200), ("A".into(), 100)]);
+        fs::write(slot.join("v2/1"), b"second").unwrap();
+        assert_eq!(sources(), [("A".into(), 300), ("B".into(), 200)]);
+        write(&slot, "v10", "SARC0001", &["story"], 200);
+        assert_eq!(story_slots(&saves), (1, 200));
+        for version in ["v1", "v2", "v3", "v4", "v05", "v6.new", "v10"] {
+            assert!(slot.join(version).join("0").is_file());
+        }
+    }
+
+    #[test]
+    fn picker_keeps_legacy_blobs_and_skips_empty_or_deleted_slots() {
+        let root = tempfile::tempdir().unwrap();
+        let game = root.path().join("profile/title");
+        let legacy = game.join("SARC0001");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join(".display"), b"label").unwrap();
+        fs::write(game.join("SARC0002"), b"not a directory").unwrap();
+        fs::create_dir_all(game.join("SARC0003.gone")).unwrap();
+        fs::write(game.join("SARC0003.gone/save"), b"deleted").unwrap();
+        let torn = save_layout::container_dir(&game, "SARC0004").join("v1");
+        fs::create_dir_all(&torn).unwrap();
+        fs::write(torn.join("0"), b"no manifest").unwrap();
+        assert_eq!(story_slots(root.path()), (0, 0));
+        fs::write(legacy.join("old%20save"), b"story").unwrap();
+        assert_eq!(story_slots(root.path()).0, 1);
+    }
+
+
+    #[test]
     fn saves_import_keeps_a_backup() {
         let temp = tempfile::tempdir().unwrap();
         let larp = temp.path().join("larp").join("data");
-        let slot = larp.join(TITLE).join("saves").join("0009000000000001").join("t").join("SARC0001~x").join("v1");
+        let game = larp.join(TITLE).join("saves").join("0009000000000001").join("t");
+        let slot = save_layout::container_dir(&game, "SARC0001").join("v1");
         fs::create_dir_all(&slot).unwrap();
         fs::write(slot.join("0"), b"save").unwrap();
-        fs::write(slot.join("manifest"), b"fixture").unwrap();
+        fs::write(slot.join("manifest"), save_layout::manifest("SARC0001", "", &["story"])).unwrap();
         let vodka = temp.path().join("vodka");
         let own = vodka.join(TITLE).join("saves").join("old");
         fs::create_dir_all(&own).unwrap();
 
         // Keep the test independent of any real saves under LOCALAPPDATA.
-        let found = collect_sources(&vodka, vec![(larp.clone(), "fixture".into())]);
+        let found = collect_sources(&vodka, vec![(larp.clone(), "fixture".into())], None);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].slots, 1);
 
@@ -1113,6 +1337,39 @@ mod tests {
         assert!(vodka.join(TITLE).join("saves").join("0009000000000001").is_dir());
         let backups = fs::read_dir(vodka.join(TITLE)).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("saves-backup-")).count();
         assert_eq!(backups, 1);
+    }
+
+    #[test]
+    fn partial_bundled_shaders_are_reported_without_a_cleanup_action() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("shader-replace");
+        fs::create_dir(&dir).unwrap();
+        let mut config = Config::default();
+        config.paths.shader_replace.clear();
+        assert!(!RELEASE_SHADERS.is_empty());
+        assert!(!RELEASE_SHADERS.contains(&"64ea0f3428db6a24.pixel.dxil"));
+        assert!(SHIPPED_SHADERS.contains(&"6697dff15287e544.compute.dxil"));
+        assert!(!RELEASE_SHADERS.contains(&"6697dff15287e544.compute.dxil"));
+        for name in RELEASE_SHADERS {
+            fs::write(dir.join(name), b"fixture").unwrap();
+        }
+        assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Ok);
+        for name in SHIPPED_SHADERS {
+            fs::write(dir.join(name), b"fixture").unwrap();
+        }
+        assert_eq!(check_shader_replace(&config, temp.path()).status, Status::Ok);
+
+        fs::remove_file(dir.join(RELEASE_SHADERS[0])).unwrap();
+        let check = check_shader_replace(&config, temp.path());
+        assert_eq!(check.status, Status::Warn);
+        assert!(check.detail.contains("1 missing"));
+        assert!(check.fix.is_none());
+
+        fs::write(dir.join(RELEASE_SHADERS[0].to_ascii_uppercase()), b"fixture").unwrap();
+        let check = check_shader_replace(&config, temp.path());
+        assert_eq!(check.status, Status::Warn);
+        assert!(check.detail.contains("1 missing"));
+        assert!(check.fix.is_none());
     }
 
     #[test]
@@ -1138,11 +1395,11 @@ mod tests {
         fs::write(dir.join("a53a7977fe762268.compute.dxil"), b"foreign").unwrap();
         let dirty = check_shader_replace(&cfg, temp.path());
         assert_eq!(dirty.status, Status::Bad);
-        assert_eq!(dirty.fix, Some("清理外部着色器"));
+        assert_eq!(dirty.fix, Some("Remove foreign shaders"));
         assert!(dirty.detail.contains("Victory"), "{}", dirty.detail);
 
         let msg = apply("shaders", &cfg, temp.path()).unwrap();
-        assert!(msg.contains("清理 2 个外部文件"), "{msg}");
+        assert!(msg.contains("Removed 2"), "{msg}");
         assert!(dir.join(shipped).is_file(), "VODKA's shipped file must remain");
         assert!(!dir.join(".shader-pack-version").exists());
         assert!(!dir.join("a53a7977fe762268.compute.dxil").exists());
@@ -1152,5 +1409,18 @@ mod tests {
 
         let after = check_shader_replace(&cfg, temp.path());
         assert_eq!(after.status, Status::Ok);
+    }
+
+    #[test]
+    fn a_turned_off_pagefile_is_read_as_off() {
+        // With "No paging file" on every drive PagingFiles is an empty
+        // REG_MULTI_SZ, and `reg query` prints no data after the type.
+        let text = "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\...\r\n    PagingFiles    REG_MULTI_SZ    \r\n\r\n";
+        let data = parse_reg_value(text, "PagingFiles");
+        assert_eq!(data.as_deref(), Some(""));
+        assert_eq!(parse_pagefile(&data.unwrap()), Pagefile::None);
+        // Another value that only starts with the name is not it.
+        assert_eq!(parse_reg_value("    PagingFilesOld    REG_SZ    x\r\n", "PagingFiles"), None);
+        assert_eq!(parse_reg_value("ERROR: The system was unable to find the specified registry key or value.\r\n", "PagingFiles"), None);
     }
 }

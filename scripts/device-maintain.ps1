@@ -41,6 +41,11 @@ if (!$DeployBuilt) {
     if ($LASTEXITCODE -or $gpu -notmatch 'RTX 4070 Laptop GPU,\s*8[01]\d{2}') { throw '未检测到目标 RTX 4070 Laptop 8 GB。' }
     New-Item -ItemType Directory -Path $build -Force | Out-Null
     $toolchain = 'stable'
+    $toolchainFile = Join-Path $project 'rust-toolchain.toml'
+    if (Test-Path -LiteralPath $toolchainFile -PathType Leaf) {
+        $match = [regex]::Match((Get-Content -LiteralPath $toolchainFile -Raw), '(?m)^\s*channel\s*=\s*"([^"]+)"')
+        if ($match.Success) { $toolchain = $match.Groups[1].Value }
+    }
     $env:RUSTUP_TOOLCHAIN = $toolchain
     $env:CARGO_ENCODED_RUSTFLAGS = $null
     $features = rustc "+$toolchain" --print cfg -C target-cpu=native

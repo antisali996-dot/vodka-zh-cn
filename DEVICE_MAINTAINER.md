@@ -1,6 +1,6 @@
 # VODKA 本机维护档案
 
-本机工作区为 `D:\GTA6\VODKA-Device`，安装目录为 `D:\GTA6\VODKA`，构建、备份和自检日志在 `D:\GTA6\work\vodka-device`。上游基线为 VODKA v0.6.2（bc10254）。
+本机工作区为 `D:\GTA6\VODKA-Device`，安装目录为 `D:\GTA6\VODKA`，构建、备份和自检日志在 `D:\GTA6\work\vodka-device`。上游基线为 VODKA v0.7.0（ad61e45）。
 
 ## 设备档案
 
