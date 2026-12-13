@@ -1272,5 +1272,10 @@ export default {
   "{0}/{1} Verified": "{0}/{1} 검증됨",
   "{0}/{1} runtimes verified": "런타임 {0}/{1} 검증됨",
   "−1 Level": "−1단계",
-  "−2 Levels": "−2단계"
+  "−2 Levels": "−2단계",
+  "Frame generation interface": "프레임 생성 인터페이스 분리",
+  "HUD apart": "HUD 분리",
+  "Keeps the HUD and layer panels out of frame generation: DLSS / XeSS lay them over each generated frame (sharper HUD in motion). Game HUD needs the Series S preset.": "HUD와 오버레이 패널을 프레임 생성에서 분리해 DLSS / XeSS가 생성된 프레임 위에 별도로 합성합니다. 게임 HUD는 Series S 프리셋이 필요합니다.",
+  "Turn on Frame Generation above to keep the HUD apart.": "HUD를 분리하려면 위에서 프레임 생성을 켜세요.",
+  "FSR already keeps the HUD out of generated frames.": "FSR은 이미 HUD를 생성 프레임에서 분리합니다.",
 } satisfies Record<string, string>

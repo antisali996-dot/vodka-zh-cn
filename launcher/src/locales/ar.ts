@@ -1056,5 +1056,10 @@ export default {
   "{0}/{1} Verified": "تم التحقق من {0}/{1}",
   "{0}/{1} runtimes verified": "مكونات التشغيل التي تم التحقق منها: {0}/{1}",
   "−1 Level": "خفض مستوى واحد",
-  "−2 Levels": "خفض مستويين"
+  "−2 Levels": "خفض مستويين",
+  "Frame generation interface": "فصل واجهة توليد الإطارات",
+  "HUD apart": "فصل الواجهة",
+  "Keeps the HUD and layer panels out of frame generation: DLSS / XeSS lay them over each generated frame (sharper HUD in motion). Game HUD needs the Series S preset.": "يبقي واجهة اللعبة واللوحات خارج توليد الإطارات بحيث يركبها DLSS / XeSS فوق كل إطار مولد لنص أوضح أثناء الحركة. تتطلب واجهة اللعبة إعداد Series S.",
+  "Turn on Frame Generation above to keep the HUD apart.": "فعّل توليد الإطارات أعلاه لفصل واجهة اللعبة.",
+  "FSR already keeps the HUD out of generated frames.": "يقوم FSR بالفعل بإبقاء الواجهة خارج الإطارات المولدة.",
 } satisfies Record<string, string>

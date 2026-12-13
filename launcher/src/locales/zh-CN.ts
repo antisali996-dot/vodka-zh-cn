@@ -1257,5 +1257,10 @@ export default {
   "{0}/{1} runtimes verified": "已校验 {0}/{1} 项运行库",
   "{0}: {1} PC Setup {2} not applied yet ({3}). Apply them below and try again.": "{0}：「电脑检查」中还有 {1} 项修复{2}尚未应用（{3}）。请在下方应用后重试。",
   "−1 Level": "降低 1 级",
-  "−2 Levels": "降低 2 级"
+  "−2 Levels": "降低 2 级",
+  "Frame generation interface": "帧生成独立界面",
+  "HUD apart": "独立界面",
+  "Keeps the HUD and layer panels out of frame generation: DLSS / XeSS lay them over each generated frame (sharper HUD in motion). Game HUD needs the Series S preset.": "将 HUD 与浮层从帧生成画面中分离，由 DLSS / XeSS 单独叠加在生成帧上，减轻小地图与文字鬼影。游戏 HUD 需要 Series S 预设。",
+  "Turn on Frame Generation above to keep the HUD apart.": "请先在上方开启帧生成，再启用独立界面。",
+  "FSR already keeps the HUD out of generated frames.": "FSR 帧生成默认已将界面独立合成。",
 } satisfies Record<string, string>

@@ -1316,5 +1316,10 @@ export default {
   "{0}/{1} Verified": "Проверено {0}/{1}",
   "{0}/{1} runtimes verified": "Проверено компонентов: {0}/{1}",
   "−1 Level": "−1 уровень",
-  "−2 Levels": "−2 уровня"
+  "−2 Levels": "−2 уровня",
+  "Frame generation interface": "Интерфейс генерации кадров",
+  "HUD apart": "Отдельный HUD",
+  "Keeps the HUD and layer panels out of frame generation: DLSS / XeSS lay them over each generated frame (sharper HUD in motion). Game HUD needs the Series S preset.": "Исключает HUD и панели оверлея из генерации кадров: DLSS / XeSS накладывают их поверх каждого сгенерированного кадра. Для HUD игры нужен профиль Series S.",
+  "Turn on Frame Generation above to keep the HUD apart.": "Включите генерацию кадров выше, чтобы отделить HUD.",
+  "FSR already keeps the HUD out of generated frames.": "FSR уже выводит HUD отдельно от сгенерированных кадров.",
 } satisfies Record<string, string>

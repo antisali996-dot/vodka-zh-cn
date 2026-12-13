@@ -1056,5 +1056,10 @@ export default {
   "{0}/{1} Verified": "{0}/{1} verificados",
   "{0}/{1} runtimes verified": "{0}/{1} componentes verificados",
   "−1 Level": "−1 nivel",
-  "−2 Levels": "−2 niveles"
+  "−2 Levels": "−2 niveles",
+  "Frame generation interface": "Interfaz de generación de fotogramas",
+  "HUD apart": "HUD separado",
+  "Keeps the HUD and layer panels out of frame generation: DLSS / XeSS lay them over each generated frame (sharper HUD in motion). Game HUD needs the Series S preset.": "Mantiene el HUD y los paneles fuera de la generación de fotogramas: DLSS / XeSS los superponen en cada fotograma generado. El HUD del juego requiere el perfil Series S.",
+  "Turn on Frame Generation above to keep the HUD apart.": "Activa la generación de fotogramas arriba para separar el HUD.",
+  "FSR already keeps the HUD out of generated frames.": "FSR ya mantiene el HUD fuera de los fotogramas generados.",
 } satisfies Record<string, string>

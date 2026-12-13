@@ -1056,5 +1056,10 @@ export default {
   "{0}/{1} Verified": "{0}/{1} doğrulandı",
   "{0}/{1} runtimes verified": "{0}/{1} bileşen doğrulandı",
   "−1 Level": "−1 seviye",
-  "−2 Levels": "−2 seviye"
+  "−2 Levels": "−2 seviye",
+  "Frame generation interface": "Kare oluşturma arayüzü",
+  "HUD apart": "HUD ayrı",
+  "Keeps the HUD and layer panels out of frame generation: DLSS / XeSS lay them over each generated frame (sharper HUD in motion). Game HUD needs the Series S preset.": "HUD ve katman panellerini kare oluşturma dışında tutar: DLSS / XeSS bunları her oluşturulan karenin üzerine yerleştirir. Oyun HUD’ı için Series S profili gerekir.",
+  "Turn on Frame Generation above to keep the HUD apart.": "HUD’ı ayırmak için yukarıdan Kare Oluşturma’yı açın.",
+  "FSR already keeps the HUD out of generated frames.": "FSR zaten HUD’ı oluşturulan karelerin dışında tutar.",
 } satisfies Record<string, string>

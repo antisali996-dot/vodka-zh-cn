@@ -1304,5 +1304,10 @@ export default {
   "{0}/{1} runtimes verified": "{0}/{1} composants vérifiés",
   "{0}: {1} PC Setup {2} not applied yet ({3}). Apply them below and try again.": "{0} : {1} correctif(s) de Configuration PC {2} pas encore appliqué(s) ({3}). Appliquez-les ci-dessous puis réessayez.",
   "−1 Level": "−1 niveau",
-  "−2 Levels": "−2 niveaux"
+  "−2 Levels": "−2 niveaux",
+  "Frame generation interface": "Interface de génération d’images",
+  "HUD apart": "ATH séparé",
+  "Keeps the HUD and layer panels out of frame generation: DLSS / XeSS lay them over each generated frame (sharper HUD in motion). Game HUD needs the Series S preset.": "Exclut l’ATH et les panneaux de la génération d’images : DLSS / XeSS les superposent à chaque image générée. L’ATH du jeu nécessite le profil Series S.",
+  "Turn on Frame Generation above to keep the HUD apart.": "Activez la génération d’images ci-dessus pour séparer l’ATH.",
+  "FSR already keeps the HUD out of generated frames.": "FSR sépare déjà l’ATH des images générées.",
 } satisfies Record<string, string>

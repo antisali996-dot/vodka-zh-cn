@@ -142,6 +142,8 @@ if (!$DeployBuilt) {
         if ($output.Length -le 0) { throw "DXC 输出为空 $($shader.Name)" }
     }
 
+    $env:CARGO_PROFILE_RELEASE_LTO = 'thin'
+    $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
     $env:RUSTFLAGS = '-C target-cpu=native'
     $env:CARGO_TARGET_DIR = Join-Path $build 'launcher'
     $launcher = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc\release\larp-launcher.exe'

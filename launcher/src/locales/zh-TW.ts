@@ -1301,5 +1301,10 @@ export default {
   "{0}: {1} PC Setup fixes are not applied yet ({2}). Apply them below and try again.": "{0}：還有 {1} 項電腦檢查修復尚未應用（{2}）。請在下方應用後重試。",
   "{0}: {1} PC Setup {2} not applied yet ({3}). Apply them below and try again.": "{0}：「電腦設定」中還有 {1} 項修復{2}尚未套用（{3}）。請在下方套用後再試一次。",
   "−1 Level": "降低 1 級",
-  "−2 Levels": "降低 2 級"
+  "−2 Levels": "降低 2 級",
+  "Frame generation interface": "幀生成獨立介面",
+  "HUD apart": "獨立介面",
+  "Keeps the HUD and layer panels out of frame generation: DLSS / XeSS lay them over each generated frame (sharper HUD in motion). Game HUD needs the Series S preset.": "將 HUD 與覆蓋面板從幀生成畫面中分離，由 DLSS / XeSS 單獨疊加在生成幀上，減輕動態鬼影。遊戲 HUD 需要 Series S 預設。",
+  "Turn on Frame Generation above to keep the HUD apart.": "請先在上方開啟幀生成，再啟用獨立介面。",
+  "FSR already keeps the HUD out of generated frames.": "FSR 幀生成預設已將介面獨立合成。",
 } satisfies Record<string, string>
