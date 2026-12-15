@@ -101,6 +101,11 @@ if ($config.launch.dsLightbar -and $config.launch.dsLightbar -ne 'dynamic') {
 if ($null -ne $config.launch.mipBias) { $vars.LARP_MIP_BIAS = [string]$config.launch.mipBias }
 if ($null -ne $config.launch.dstorageCacheGb) { $vars.LARP_DSTORAGE_CACHE_GB = [string]$config.launch.dstorageCacheGb }
 foreach ($k in $vars.Keys) { $info.Environment[$k] = [string]$vars[$k] }
+if ($env:LARP_LAZY_PIPELINES) { $info.Environment['LARP_LAZY_PIPELINES'] = $env:LARP_LAZY_PIPELINES }
+if ($env:LARP_PIPELINE_WORKERS) { $info.Environment['LARP_PIPELINE_WORKERS'] = $env:LARP_PIPELINE_WORKERS }
+if ($env:LARP_IN_WORLD_PIPELINE_WORKERS) { $info.Environment['LARP_IN_WORLD_PIPELINE_WORKERS'] = $env:LARP_IN_WORLD_PIPELINE_WORKERS }
+if ($env:VODKA_DEVICE_BACKGROUND) { $info.Environment['VODKA_DEVICE_BACKGROUND'] = $env:VODKA_DEVICE_BACKGROUND }
+if ($env:LARP_BG_ECORES) { $info.Environment['LARP_BG_ECORES'] = $env:LARP_BG_ECORES }
 
 Write-Host "正在启动 PGO 采样版（$($collect.buildId)），不改动 D:\GTA6\VODKA 内的正式程序..."
 Write-Host "请正常进入游戏世界游玩 3~5 分钟后正常退出，采样数据会自动写入 $($collect.rawDir)"
