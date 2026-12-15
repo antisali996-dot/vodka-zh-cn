@@ -60,8 +60,14 @@ if (!$DeployBuilt) {
     $env:VODKA_DEVICE_SHADER_OUT = $shaderOut
     if (Test-Path -LiteralPath $shaderOut -PathType Container) {
         Get-ChildItem -LiteralPath $shaderOut -File |
-            Where-Object Name -Match '^[0-9a-f]{16}\.(compute|mesh|vertex|pixel)\.(dxil|views|interface)$' |
+            Where-Object Name -Match '^[0-9a-f]{16}\.(compute|mesh|vertex|pixel)\.(dxil|views|interface|cbvs|srvs|tsrvs|tuavs)$' |
             Remove-Item
+        $odOut = Join-Path $shaderOut 'nvidia-od'
+        if (Test-Path -LiteralPath $odOut -PathType Container) {
+            Get-ChildItem -LiteralPath $odOut -File |
+                Where-Object Name -Match '^[0-9a-f]{16}\.(compute|mesh|vertex|pixel)\.dxil$' |
+                Remove-Item
+        }
     }
     $env:VODKA_DEVICE_EMBED_SHADERS = '1'
     if (!$env:DXC) {
@@ -140,6 +146,16 @@ if (!$DeployBuilt) {
     foreach ($shader in $expectedShaders) {
         $output = Get-Item -LiteralPath (Join-Path $shaderOut ($shader.BaseName + '.dxil'))
         if ($output.Length -le 0) { throw "DXC 输出为空 $($shader.Name)" }
+    }
+    $expectedSidecars = @(Get-ChildItem -LiteralPath (Join-Path $project 'shaders/replace') -File |
+        Where-Object Extension -In '.views','.interface','.cbvs','.srvs','.tsrvs','.tuavs')
+    foreach ($car in $expectedSidecars) {
+        if (!(Test-Path -LiteralPath (Join-Path $shaderOut $car.Name) -PathType Leaf)) {
+            throw "着色器 sidecar 缺失 $($car.Name)"
+        }
+    }
+    if (!(Test-Path -LiteralPath (Join-Path $shaderOut 'nvidia-od91ecaed66eea3b1.compute.dxil') -PathType Leaf)) {
+        throw 'nvidia-od 着色器变体缺失'
     }
 
     $env:CARGO_PROFILE_RELEASE_LTO = 'thin'

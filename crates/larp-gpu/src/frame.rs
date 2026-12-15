@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 use crate::object::{HRESULT, S_FALSE, S_OK, This};
 
+pub mod mip_limits;
+
 /// What a wait returns when its time is up first.
 const TIMEOUT: HRESULT = S_FALSE;
 /// The frame-origin event: the one that starts frames and makes tokens.
@@ -31,8 +33,10 @@ const SPIN_MARGIN: Duration = Duration::from_micros(1500);
 
 /// Splits a wait duration into `(coarse_sleep, spin_tail)`: sleeps up to
 /// [`SPIN_MARGIN`] before the deadline and spins the remaining tail.
-fn sleep_spin_split(start: Instant, deadline: Instant) -> (Duration, Duration) {
-    let wait = deadline.saturating_duration_since(start);
+fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
+    if wait.is_zero() {
+        return (Duration::ZERO, Duration::ZERO);
+    }
     if wait > SPIN_MARGIN {
         (wait - SPIN_MARGIN, SPIN_MARGIN)
     } else {
@@ -40,20 +44,20 @@ fn sleep_spin_split(start: Instant, deadline: Instant) -> (Duration, Duration) {
     }
 }
 
-fn sleep_then_spin(deadline: Instant) -> Duration {
-    let start = Instant::now();
-    let (coarse, tail) = sleep_spin_split(start, deadline);
-    if tail.is_zero() {
-        return Duration::ZERO;
+/// Hybrid sleep + `SPIN_MARGIN` spin tail wait; returns immediately when
+/// `wait` is zero.
+fn sleep_then_spin(wait: Duration) {
+    if wait.is_zero() {
+        return;
     }
+    let Some(deadline) = Instant::now().checked_add(wait) else {
+        return;
+    };
+    let (coarse, _) = sleep_spin_split(wait);
     if !coarse.is_zero() {
         std::thread::sleep(coarse);
     }
-    loop {
-        let now = Instant::now();
-        if now >= deadline {
-            return now.duration_since(start);
-        }
+    while Instant::now() < deadline {
         std::hint::spin_loop();
     }
 }
@@ -65,64 +69,77 @@ struct Clock {
     first: u64,
 }
 
-static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
+// Change the cap and restart the clock under the same lock. A concurrent
+// SetFrameIntervalX must not restore an interval chosen before an F10 edit.
+#[derive(Default)]
+struct FrameClock {
+    timer: Option<Clock>,
+    configured_fps: Option<u32>,
+    live: Option<(Duration, u64)>,
+    mip_sample: Option<mip_limits::Sample>,
+}
+
+static CLOCK: Mutex<FrameClock> = Mutex::new(FrameClock {
+    timer: None,
+    configured_fps: None,
+    live: None,
+    mip_sample: None,
+});
 static FRAME: AtomicU64 = AtomicU64::new(0);
-/// Live `frame_rate` override from F10 (`larp_hle::settings::asking`, issue #219):
-/// `(interval_us, until_frame)`. When the title commits a live `frame_rate` change,
-/// its `frame_settings_apply_display_q` reads the previous value and calls
-/// `SetFrameIntervalX` with the stale interval right before committing the new
-/// block. Applying the new interval immediately and correcting any stale
-/// `SetFrameIntervalX` during that commit window eliminates the 1-change lag.
-static LIVE_OVERRIDE_US: AtomicU64 = AtomicU64::new(0);
-static LIVE_OVERRIDE_UNTIL: AtomicU64 = AtomicU64::new(0);
 
-/// Applies a live `frame_rate` cap from the layer's F10 settings menu immediately
-/// and shields the clock against the title's stale `SetFrameIntervalX` calls
-/// emitted during the same settings commit (#219).
+/// Remember the effective setting at boot without starting the title's clock.
+pub fn configure_fps(fps: Option<u32>) {
+    clock().configured_fps = fps;
+}
+
+/// Apply a live F10 cap immediately, including the title's commit window.
 pub fn apply_live_fps(fps: Option<u32>) {
-    let Some(fps) = fps.filter(|&f| f > 0) else {
-        LIVE_OVERRIDE_US.store(0, Ordering::Relaxed);
-        LIVE_OVERRIDE_UNTIL.store(0, Ordering::Relaxed);
-        return;
-    };
-    let us = (1_000_000u64 + u64::from(fps) / 2) / u64::from(fps);
-    let until = FRAME.load(Ordering::Relaxed).saturating_add(4);
-    LIVE_OVERRIDE_US.store(us, Ordering::Relaxed);
-    LIVE_OVERRIDE_UNTIL.store(until, Ordering::Release);
-    let interval = Duration::from_micros(us);
-    tracing::info!(fps, ?interval, "frame interval: applied live frame_rate setting");
-    set_clock_interval(interval);
+    clock().apply(fps, None, current());
 }
 
-fn set_clock_interval(interval: Duration) {
-    // A new interval starts from now, after the last tick handed out.
-    let first = LAST
-        .iter()
-        .map(|t| t.load(Ordering::Relaxed))
-        .max()
-        .unwrap_or(0);
-    *clock() = Some(Clock {
-        start: Instant::now(),
-        interval,
-        first,
-    });
+/// Returning to the title's own value still needs the brief commit
+/// protection, but must not leave a configured cap behind.
+pub fn restore_title_fps(fps: Option<u32>) {
+    clock().apply(None, fps, current());
 }
 
-fn effective_interval_us(asked_us: u32) -> Duration {
-    let override_us = LIVE_OVERRIDE_US.load(Ordering::Relaxed);
-    if override_us != 0 && FRAME.load(Ordering::Relaxed) <= LIVE_OVERRIDE_UNTIL.load(Ordering::Acquire) {
-        return Duration::from_micros(override_us);
+impl FrameClock {
+    fn apply(&mut self, configured: Option<u32>, title: Option<u32>, frame: u64) {
+        self.configured_fps = configured;
+        let Some(fps) = configured.or(title).filter(|&f| f > 0) else {
+            self.live = None;
+            return;
+        };
+        let us = (1_000_000u64 + u64::from(fps) / 2) / u64::from(fps);
+        let interval = Duration::from_micros(us);
+        // The title reads the previous value just before committing the
+        // changed settings block. Absorb stale requests for four frames (#219).
+        self.live = Some((interval, frame.saturating_add(4)));
+        self.restart(interval);
+        tracing::info!(fps, ?interval, "frame interval: applied live frame_rate setting");
     }
-    if override_us != 0 {
-        LIVE_OVERRIDE_US.store(0, Ordering::Relaxed);
+
+    fn restart(&mut self, interval: Duration) {
+        // A new interval starts from now, after the last tick handed out.
+        let first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
+        self.timer = Some(Clock { start: Instant::now(), interval, first });
     }
-    match asked_us {
-        0 => SIXTIETH,
-        us => Duration::from_micros(u64::from(us)),
+
+    fn effective_interval_us(&self, asked_us: u32, frame: u64) -> Duration {
+        if let Some((interval, until)) = self.live && frame <= until {
+            return interval;
+        }
+        // Adapted from @Anon0ne's #1073. Series S can request 60 Hz for a
+        // configured 40 FPS at boot and on later display commits (#1023).
+        match asked_us {
+            16_667 if self.configured_fps == Some(40) => Duration::from_micros(25_000),
+            0 => SIXTIETH,
+            us => Duration::from_micros(u64::from(us)),
+        }
     }
 }
 
-fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
+fn clock() -> std::sync::MutexGuard<'static, FrameClock> {
     CLOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -136,10 +153,40 @@ pub(crate) extern "system" fn set_interval(
     _period: u32,
     _flags: u32,
 ) -> HRESULT {
-    let interval = effective_interval_us(length);
+    let interval = {
+        let mut clock = clock();
+        let interval = clock.effective_interval_us(length, current());
+        clock.restart(interval);
+        interval
+    };
     tracing::info!(?interval, asked_us = length, "frame interval: asked by the title");
-    set_clock_interval(interval);
     S_OK
+}
+
+/// The clock's interval now (a sixtieth before the title set one).
+fn clock_interval() -> Duration {
+    clock().timer.as_ref().map_or(SIXTIETH, |c| c.interval)
+}
+
+// The title can request 16,667 us even with a higher frame_rate override.
+// Measure host headroom without changing its settings or simulation step.
+// Only full waits are synthetic. Polls keep their original timeout and
+// TOKEN_ON_TIMEOUT behavior, and a successful wait still consumes one tick.
+#[cfg(feature = "replay")]
+fn diagnostic_wait(unpaced: bool, blocking: bool, wait: Duration) -> Duration {
+    if unpaced && blocking { Duration::ZERO } else { wait }
+}
+
+#[cfg(feature = "replay")]
+fn unpaced() -> bool {
+    static ACTIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ACTIVE.get_or_init(|| {
+        let active = std::env::var("LARP_REPLAY_UNPACED").as_deref() == Ok("1");
+        if active {
+            tracing::warn!("CPU diagnostic: bypassing blocking frame-event waits, title simulation unchanged");
+        }
+        active
+    })
 }
 
 /// Device method: events are scheduled at every tick.
@@ -166,36 +213,25 @@ fn last(kind: u32) -> &'static AtomicU64 {
     &LAST[(kind as usize).min(LAST.len() - 1)]
 }
 
-struct FrameWait {
-    deadline: Instant,
-    tick: Option<u64>,
-}
-
-impl Clock {
-    fn plan(&self, now: Instant, last: u64, limit: Duration) -> FrameWait {
-        let elapsed = now.duration_since(self.start).as_nanos();
-        let interval = self.interval.as_nanos().max(1);
-        let tick = (self.first + (elapsed / interval) as u64 + 1).max(last + 1);
-        let at = u128::from(tick - self.first) * interval;
-        let next = now + Duration::from_nanos((at - elapsed) as u64);
-        // A short poll must still time out before we consider a missed tick.
-        if next > now + limit {
-            FrameWait {
-                deadline: now + limit,
-                tick: None,
-            }
-        } else if tick > last + 1 {
-            FrameWait {
-                deadline: now,
-                tick: Some(tick - 1),
-            }
-        } else {
-            FrameWait {
-                deadline: next,
-                tick: Some(tick),
-            }
-        }
-    }
+/// The next tick after now and after the last one a wait for `kind` ended
+/// on (an event happens once per tick: a wait woken a little early must not
+/// let the next one end on the same tick), and how long until it.
+fn next_tick(kind: u32) -> (u64, Duration) {
+    let mut clock = clock();
+    let c = clock.timer.get_or_insert_with(|| Clock {
+        start: Instant::now(),
+        interval: SIXTIETH,
+        first: 0,
+    });
+    let elapsed = c.start.elapsed().as_nanos();
+    let interval = c.interval.as_nanos().max(1);
+    let tick =
+        (c.first + (elapsed / interval + 1) as u64).max(last(kind).load(Ordering::Relaxed) + 1);
+    let at = u128::from(tick - c.first) * interval;
+    (
+        tick,
+        Duration::from_nanos(at.saturating_sub(elapsed) as u64),
+    )
 }
 
 /// Device method: blocks until the next tick (or the time-out); an origin
@@ -213,39 +249,44 @@ pub(crate) extern "system" fn wait(
     larp_tracy::title_thread_name("title: waits for frame events");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::FrameWait);
     let origin = kind == ORIGIN;
+    let (mut tick, mut wait) = next_tick(kind);
     let limit = Duration::from_millis(u64::from(timeout_ms));
-    let (wait, interval) = {
-        let mut clock = clock();
-        let now = Instant::now();
-        let c = clock.get_or_insert(Clock {
-            start: now,
-            interval: SIXTIETH,
-            first: 0,
-        });
-        (
-            c.plan(now, last(kind).load(Ordering::Relaxed), limit),
-            c.interval,
-        )
-    };
-    let _timed = crate::framewaits::call(if limit < interval {
+    // A poll: its time is up before the clock's next tick can come.
+    let poll = limit < clock_interval();
+    let _timed = crate::framewaits::call(if poll {
         crate::framewaits::Call::EventPoll
     } else {
         crate::framewaits::Call::EventWait
     });
-    let wait_us = sleep_then_spin(wait.deadline).as_micros() as u64;
+    // A blocking wait for an event that has happened since the last wait
+    // for it ended (a frame took longer than a tick) ends at once, on the
+    // tick that passed: sleeping on to the next one cost 17 ms of every
+    // 730 ms frame (one run: "2.0 frame waits sleeping 16.8 ms"). Polls (a
+    // time-out shorter than a tick) answer as before.
+    if limit >= wait
+        && tick > last(kind).load(Ordering::Relaxed) + 1
+    {
+        tick -= 1;
+        wait = Duration::ZERO;
+    }
+    #[cfg(feature = "replay")]
+    let wait = diagnostic_wait(unpaced(), !poll, wait);
+    let wait_us = wait.min(limit).as_micros() as u64;
     crate::framewaits::slept(wait_us);
     crate::host::note_hitch_us(crate::host::HITCH_FRAME_WAIT, wait_us);
-    let hr = if let Some(tick) = wait.tick {
+    let hr = if wait > limit {
+        sleep_then_spin(limit);
+        TIMEOUT
+    } else {
+        sleep_then_spin(wait);
         last(kind).fetch_max(tick, Ordering::Relaxed);
         S_OK
-    } else {
-        TIMEOUT
     };
     #[cfg(feature = "diagnostics")]
     {
         use crate::copystat::{C, add};
         add(C::PaceWaits, 1);
-        add(C::PaceUs, wait_us);
+        add(C::PaceUs, wait.min(limit).as_micros() as u64);
     }
     // A frame begun on a time-out takes no tick: its flip still does.
     if origin && (hr == S_OK || flags & TOKEN_ON_TIMEOUT != 0) {
@@ -255,6 +296,7 @@ pub(crate) extern "system" fn wait(
         larp_tracy::frame_mark_named!("title frame (origin event)");
         crate::host::tick();
         crate::cardmem::pressure_tick(frame);
+        mip_limits::frame();
         crate::stall::start();
         crate::reflex::submit_begin();
         if !token.is_null() {
@@ -268,8 +310,8 @@ pub(crate) extern "system" fn wait(
         timeout_ms,
         flags,
         hr,
-        tick = wait.tick,
-        wait_us,
+        tick,
+        wait_us = wait.as_micros() as u64,
         frame = current(),
         "frame wait: returned"
     );
@@ -295,95 +337,87 @@ pub(crate) extern "system" fn statistics(
 mod tests {
     use super::*;
 
+    #[cfg(feature = "replay")]
+    #[test]
+    fn unpaced_probe_leaves_poll_timeouts_and_normal_waits_alone() {
+        for wait in [Duration::ZERO, Duration::from_nanos(100), SIXTIETH, Duration::from_secs(2)] {
+            assert_eq!(diagnostic_wait(false, false, wait), wait);
+            assert_eq!(diagnostic_wait(false, true, wait), wait);
+            assert_eq!(diagnostic_wait(true, false, wait), wait);
+            assert_eq!(diagnostic_wait(true, true, wait), Duration::ZERO);
+        }
+    }
+
     #[test]
     fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_1500us() {
-        let start = Instant::now();
-        let split = |wait| sleep_spin_split(start, start + wait);
-        assert_eq!(split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
+        assert_eq!(sleep_spin_split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
         assert_eq!(
-            split(Duration::from_micros(500)),
+            sleep_spin_split(Duration::from_micros(500)),
             (Duration::ZERO, Duration::from_micros(500))
         );
         assert_eq!(
-            split(Duration::from_micros(1500)),
+            sleep_spin_split(Duration::from_micros(1500)),
             (Duration::ZERO, Duration::from_micros(1500))
         );
         assert_eq!(
-            split(Duration::from_micros(1501)),
+            sleep_spin_split(Duration::from_micros(1501)),
             (Duration::from_micros(1), Duration::from_micros(1500))
         );
         assert_eq!(
-            split(SIXTIETH),
-            (
-                Duration::from_micros(16_667 - 1500),
-                Duration::from_micros(1500)
-            )
+            sleep_spin_split(SIXTIETH),
+            (Duration::from_micros(16_667 - 1500), Duration::from_micros(1500))
         );
 
-        assert_eq!(sleep_then_spin(Instant::now()), Duration::ZERO);
-    }
+        let t0 = Instant::now();
+        sleep_then_spin(Duration::ZERO);
+        assert!(t0.elapsed() < Duration::from_millis(5));
 
-    #[test]
-    fn setup_time_does_not_move_the_deadline_or_repeat_a_tick() {
-        let start = Instant::now();
-        let ms = Duration::from_millis;
-        let clock = Clock {
-            start,
-            interval: ms(10),
-            first: 40,
-        };
-        let first = clock.plan(start + ms(3), 40, ms(10));
-        assert_eq!(first.deadline, start + ms(10));
-        assert_eq!(first.tick, Some(41));
-        let (sleep, spin) = sleep_spin_split(start + ms(7), first.deadline);
-        assert_eq!(sleep + spin, ms(3));
-        assert_eq!(sleep, Duration::from_micros(1500));
-        assert_eq!(
-            sleep_spin_split(start + ms(11), first.deadline),
-            (Duration::ZERO, Duration::ZERO)
-        );
-        let next = clock.plan(start + ms(9), 41, ms(20));
-        assert_eq!(next.deadline, start + ms(20));
-        assert_eq!(next.tick, Some(42));
-    }
-
-    #[test]
-    fn poll_timeout_precedes_catch_up_and_does_not_consume_a_tick() {
-        let start = Instant::now();
-        let ms = Duration::from_millis;
-        let clock = Clock {
-            start,
-            interval: ms(10),
-            first: 40,
-        };
-        let now = start + ms(25);
-        let poll = clock.plan(now, 40, ms(4));
-        assert_eq!(poll.deadline, start + ms(29));
-        assert_eq!(poll.tick, None);
-        let missed = clock.plan(now, 40, ms(5));
-        assert_eq!(missed.deadline, now);
-        assert_eq!(missed.tick, Some(42));
-        let next = clock.plan(now, 42, ms(5));
-        assert_eq!(next.deadline, start + ms(30));
-        assert_eq!(next.tick, Some(43));
+        sleep_then_spin(Duration::MAX);
     }
 
     #[test]
     fn live_fps_override_absorbs_stale_title_set_interval_during_commit() {
-        let saved_frame = FRAME.load(Ordering::Relaxed);
-        FRAME.store(100, Ordering::Relaxed);
+        let mut clock = FrameClock::default();
+        clock.apply(Some(60), None, 100);
+        assert_eq!(clock.effective_interval_us(33_333, 100), SIXTIETH);
+        clock.apply(Some(30), None, 100);
+        assert_eq!(clock.effective_interval_us(16_667, 104), Duration::from_micros(33_333));
+        assert_eq!(clock.effective_interval_us(25_000, 105), Duration::from_millis(25));
+    }
 
-        // Live 30 -> 60 change: stale 33.333ms from the title during commit is overridden to 16.667ms.
-        apply_live_fps(Some(60));
-        assert_eq!(effective_interval_us(33_333), Duration::from_micros(16_667));
-        // Live 60 -> 30 change: stale 16.667ms is overridden to 33.333ms.
-        apply_live_fps(Some(30));
-        assert_eq!(effective_interval_us(16_667), Duration::from_micros(33_333));
-        // Once the commit window passes, the title's own SetFrameIntervalX takes effect normally.
-        FRAME.store(105, Ordering::Relaxed);
-        assert_eq!(effective_interval_us(25_000), Duration::from_micros(25_000));
+    #[test]
+    fn configured_40_corrects_only_the_reported_interval_at_boot_and_later() {
+        let clock = FrameClock { configured_fps: Some(40), ..Default::default() };
+        assert!(clock.timer.is_none());
+        assert_eq!(clock.effective_interval_us(16_667, 0), Duration::from_millis(25));
+        assert_eq!(clock.effective_interval_us(0, 1), SIXTIETH);
+        for us in [8_333, 16_666, 20_000, 25_000, 33_333, 50_000] {
+            assert_eq!(clock.effective_interval_us(us, 100), Duration::from_micros(u64::from(us)));
+        }
+        assert_eq!(clock.effective_interval_us(16_667, 200), Duration::from_millis(25));
+        for configured_fps in [None, Some(0), Some(20), Some(30), Some(45), Some(60)] {
+            let clock = FrameClock { configured_fps, ..Default::default() };
+            assert_eq!(clock.effective_interval_us(16_667, 0), SIXTIETH);
+        }
+    }
 
-        apply_live_fps(None);
-        FRAME.store(saved_frame, Ordering::Relaxed);
+    #[test]
+    fn live_40_survives_display_commits_until_changed_or_cleared() {
+        let mut clock = FrameClock::default();
+        clock.apply(Some(40), None, 100);
+        assert_eq!(clock.timer.as_ref().unwrap().interval, Duration::from_millis(25));
+        assert_eq!(clock.effective_interval_us(33_333, 104), Duration::from_millis(25));
+        assert_eq!(clock.effective_interval_us(33_333, 105), Duration::from_micros(33_333));
+        assert_eq!(clock.effective_interval_us(16_667, 200), Duration::from_millis(25));
+        clock.apply(Some(60), None, 201);
+        assert_eq!(clock.effective_interval_us(25_000, 201), SIXTIETH);
+        assert_eq!(clock.effective_interval_us(16_667, 300), SIXTIETH);
+        clock.apply(Some(40), None, 301);
+        clock.apply(None, None, 302);
+        assert_eq!(clock.effective_interval_us(16_667, 302), SIXTIETH);
+        clock.apply(Some(40), None, 303);
+        clock.apply(None, Some(40), 304);
+        assert_eq!(clock.effective_interval_us(16_667, 304), Duration::from_millis(25));
+        assert_eq!(clock.effective_interval_us(16_667, 309), SIXTIETH);
     }
 }

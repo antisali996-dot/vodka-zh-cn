@@ -41,8 +41,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=VODKA_DEVICE_EMBED_SHADERS");
     let mut embedded = String::from("&[\n");
     if std::env::var_os("VODKA_DEVICE_EMBED_SHADERS").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        for path in outputs {
-            let name = path.file_name().unwrap().to_str().unwrap();
+        for (name, path) in outputs {
             embedded.push_str(&format!("({name:?}, include_bytes!({:?})),\n", path.canonicalize().unwrap()));
         }
     }
@@ -191,7 +190,7 @@ fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<Str
     failed.sort_unstable();
 }
 
-fn replacements() -> Vec<PathBuf> {
+fn replacements() -> Vec<(String, PathBuf)> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     let shaders = repo.join("shaders");
     let sources = shaders.join("replace");
@@ -218,14 +217,14 @@ fn replacements() -> Vec<PathBuf> {
     newest_include(&shaders, &mut include);
     let mut jobs = Vec::new();
     let mut failed: Vec<String> = Vec::new();
-    let mut built = Vec::new();
+    let mut built: Vec<(String, PathBuf)> = Vec::new();
     for path in &files {
         let (Some(name), Some(kind)) =
             (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str()))
         else {
             continue;
         };
-        if !matches!(kind, "hlsl" | "views" | "interface") {
+        if !matches!(kind, "hlsl" | "views" | "interface" | "cbvs" | "srvs" | "tsrvs" | "tuavs") {
             continue;
         }
         let Some(profile) = profile(name) else {
@@ -234,8 +233,9 @@ fn replacements() -> Vec<PathBuf> {
         };
         let from = modified(path);
         let extension = if kind == "hlsl" { "dxil" } else { kind };
-        let to = out.join(format!("{name}.{extension}"));
-        built.push(to.clone());
+        let file_name = format!("{name}.{extension}");
+        let to = out.join(&file_name);
+        built.push((file_name, to.clone()));
         if kind != "hlsl" {
             if modified(&to) < from
                 && let Err(e) = std::fs::copy(path, &to)
@@ -253,6 +253,7 @@ fn replacements() -> Vec<PathBuf> {
             std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
             println!("cargo:rerun-if-changed={}", dir.display());
             let od = dir.join(format!("{name}.dxil"));
+            built.push((format!("nvidia-od/{name}.dxil"), od.clone()));
             if !fresh(&od) {
                 jobs.push((path.as_path(), od, profile, "-Od"));
             }
@@ -260,6 +261,7 @@ fn replacements() -> Vec<PathBuf> {
     }
     compile_pending(jobs, &mut failed);
     assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
-    stage_replacements(&out, &built);
+    let paths: Vec<PathBuf> = built.iter().map(|(_, path)| path.clone()).collect();
+    stage_replacements(&out, &paths);
     built
 }
