@@ -1,6 +1,6 @@
 # VODKA 本机维护档案
 
-本机工作区为 `D:\GTA6\VODKA-Device`，安装目录为 `D:\GTA6\VODKA`，构建、备份和自检日志在 `D:\GTA6\work\vodka-device`。上游基线为 VODKA v0.7.0（ad61e45）。
+本机工作区为 `D:\GTA6\VODKA-Device`，安装目录为 `D:\GTA6\VODKA`，构建、备份和自检日志在 `D:\GTA6\work\vodka-device`。上游基线为 VODKA v0.7.5（926b76cb）。
 
 ## 设备档案
 
@@ -30,6 +30,7 @@
 - 内核与启动器按 `target-cpu=native`、Fat LTO、`codegen-units=1` 编译，检查 AVX2 可用，支持二阶段 LLVM PGO（`-PgoCollect` 采样 + `启动PGO采样版.cmd` + `-PgoUse` 合并编译）。保留行号 PDB 供故障定位。
 - GPU 区域重叠日志来自 descriptor 主机侧的窗口映射。日志中有 `descriptor/host.rs:2417` 和 `:2759` 两处调用点，`shadow.rs` 发现对齐窗口与 GPU 持有缓冲区相交，窗口取的是主机副本，可能与 GPU 写入不同。现有日志没有证明具体渲染缺陷或可安全修复的同步点，因此保留原逻辑和错误级别。
 
+- 2026-12-15 升级到 v0.7.5：上游 v0.7.2+ 改用 VSH5 着色器缓存与 warm-manifest-v2，v1 清单不导入；BCPack 解码器身份随 v0.7.1 修复变化，DirectStorage 解码缓存会一次性重建。首次启动需重新预热管线清单，之后同内核启动恢复清单跳过。
 - 保持 BCPack 源码为 LF，避免 Windows 检出换行差异改变 DirectStorage 缓存的解码器标识。隔离自检遇到旧缓存会被清空的记录时停止部署。
 
 ## 构建、回滚与上游同步
