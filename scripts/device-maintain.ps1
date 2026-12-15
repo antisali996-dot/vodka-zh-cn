@@ -154,7 +154,7 @@ if (!$DeployBuilt) {
             throw "着色器 sidecar 缺失 $($car.Name)"
         }
     }
-    if (!(Test-Path -LiteralPath (Join-Path $shaderOut 'nvidia-od91ecaed66eea3b1.compute.dxil') -PathType Leaf)) {
+    if (!(Test-Path -LiteralPath (Join-Path $shaderOut 'nvidia-od/191ecaed66eea3b1.compute.dxil') -PathType Leaf)) {
         throw 'nvidia-od 着色器变体缺失'
     }
 
